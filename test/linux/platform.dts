@@ -1,0 +1,75 @@
+/dts-v1/;
+
+/* Hibachi の RTL シミュレーション (test/linux) 用のデバイスツリー. */
+/ {
+    compatible = "hibachi,rtl-sim";
+    model = "Hibachi RTL simulation";
+    #address-cells = <2>;
+    #size-cells = <2>;
+
+    aliases { serial0 = &uart; };
+    chosen {
+        stdout-path = "serial0:115200n8";
+        bootargs = "earlycon=sbi console=tty0 console=hvc0 rdinit=/init";
+    };
+
+    cpus {
+        #address-cells = <1>;
+        #size-cells = <0>;
+        /* time は 1 サイクルに 1 進む. 100MHz 動作を想定した値. */
+        timebase-frequency = <100000000>;
+        cpu@0 {
+            compatible = "riscv";
+            device_type = "cpu";
+            reg = <0>;
+            status = "okay";
+            /* C 拡張は無い. [2026-12-15] FPU も無い (COMMON_PARAMS の HAS_FPU=0). */
+            riscv,isa = "rv64ima_zicntr_zicsr_zifencei";
+            riscv,isa-base = "rv64i";
+            riscv,isa-extensions = "i", "m", "a",
+                "zicntr", "zicsr", "zifencei";
+            mmu-type = "riscv,sv39";
+            cpu_intc: interrupt-controller {
+                compatible = "riscv,cpu-intc";
+                #interrupt-cells = <1>;
+                interrupt-controller;
+                #address-cells = <0>;
+            };
+        };
+    };
+
+    /* src/MainMemory.sv の MEM_SIZE (64MiB) のうち,末尾の1MiBはフレームバッファに使う. */
+    memory@80000000 {
+        device_type = "memory";
+        reg = <0 0x80000000 0 0x03f00000>;
+    };
+
+    /* [2026-12-15] フレームバッファ. External_FPGA/src/VgaScanout.sv がDRAMから読んでVGAに出す.
+       640x480, RGB565 (1画素2byte). */
+    framebuffer@83f00000 {
+        compatible = "simple-framebuffer";
+        reg = <0 0x83f00000 0 0x00096000>;
+        width = <640>;
+        height = <480>;
+        stride = <1280>;
+        format = "r5g6b5";
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+        clint@2000000 {
+            compatible = "riscv,clint0";
+            reg = <0 0x02000000 0 0x10000>;
+            interrupts-extended = <&cpu_intc 3 &cpu_intc 7>;
+        };
+        /* clock-frequency を書かないと OpenSBI は分周の設定 (DLAB) をしない.
+           uart_device.sv は DLAB を持たず, 0 番地への書き込みは常に送信になるため. */
+        uart: serial@10000000 {
+            compatible = "ns16550a";
+            reg = <0 0x10000000 0 0x100>;
+        };
+    };
+};

@@ -1,0 +1,40 @@
+# logs及びオブジェクトファイル
+sim/log
+sim/**/*.log
+sim/**/obj_*/
+sim/ext_system/run*/
+sim/ext_system/desktop_run/
+sim/kernel.hex
+
+# Vivado の一時ファイル
+vivado/**/*.runs/
+vivado/**/*.cache/
+vivado/**/*.hw/
+vivado/**/*.sim/
+vivado/**/*.ip_user_files/
+vivado/**/*.gen/
+vivado/**/*.srcs/sources_1/bd/*/ip/*/synth/
+vivado/**/*.srcs/sources_1/bd/*/ipshared/
+.Xil
+_ide
+
+# codex,claudeのログ
+.codex
+.agent
+CLAUDE.md
+analysis
+
+# staライブラリ
+analysis_lib
+
+# Linux 起動用のソース取得・ビルド・シミュレーション出力 (test/linux/build.sh, run.sh で再生成可能)
+test/linux/build/
+
+# Python キャッシュ
+__pycache__/
+*.pyc
+
+# Vivado チェックポイント (scripts/run.tcl で再生成可能)
+*.dcp
+
+tmp

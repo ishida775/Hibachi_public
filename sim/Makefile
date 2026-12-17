@@ -1,0 +1,62 @@
+# Verilator でのシミュレーション
+# このディレクトリで make run を実行する. kernel.hex はこのディレクトリに置く (トップの make kernel_hex / make linux_hex が置く).
+
+# RTL のソース (src) と,シミュレーション専用のファイル (このディレクトリ)
+RTL_DIR := $(abspath ../src)
+SIM_DIR := $(CURDIR)
+
+RTL_SRC = $(shell find $(RTL_DIR) -type f -name '*.sv' ! -name 'vivado_*.sv') $(RTL_DIR)/ecdsa_accel.v
+SIM_SRC = $(SIM_DIR)/SimTop.sv $(SIM_DIR)/SimUart.sv $(SIM_DIR)/MainMemory.sv
+SIM_CPP = $(SIM_DIR)/uart_device.cpp $(SIM_DIR)/testbench.cpp
+SRC = $(RTL_SRC) $(SIM_SRC)
+TOPMODULE = SimTop
+
+# 出力ファイル
+VERILATOR_OBJ_DIR = obj_dir
+LOG_DIR = log
+
+# Verilator共通オプション
+COMMON_VFLAGS = --cc --exe --build -j $(shell nproc) --threads 2 -O3
+COMMON_VFLAGS += -CFLAGS "-O3 -march=native -mtune=native -DNDEBUG"
+COMMON_VFLAGS += --x-assign fast --x-initial fast --noassert
+COMMON_VFLAGS += -Wall -Wno-fatal
+COMMON_VFLAGS += --Wno-UNDRIVEN
+COMMON_VFLAGS += --Wno-BLKSEQ
+COMMON_VFLAGS += --Wno-UNUSED
+COMMON_VFLAGS += -I$(VERILATOR_ROOT)/include
+COMMON_VFLAGS += -I$(RTL_DIR)
+COMMON_VFLAGS += -DFPGA_COMPILE -DVERILATOR_COMPILE
+# デバッグ専用の信号・フィールドを持たせる場合は make DEBUG=1 とする(DEBUG_EN).
+ifeq ($(DEBUG),1)
+COMMON_VFLAGS += -DDEBUG_EN
+endif
+# FPUを省く場合は make NO_FPU=1 とする(NO_FPU).
+ifeq ($(NO_FPU),1)
+COMMON_VFLAGS += -DNO_FPU
+endif
+
+# 通常シミュレーション用
+VFLAGS = $(COMMON_VFLAGS)
+VFLAGS += --top-module $(TOPMODULE) --prefix VTop
+VFLAGS += --Mdir $(VERILATOR_OBJ_DIR)
+
+.PHONY: lint compile run wave clean
+
+# Verilator の Lint チェック
+lint:
+	verilator --lint-only --timing -I$(RTL_DIR) -DFPGA_COMPILE -DVERILATOR_COMPILE --top-module $(TOPMODULE) --prefix VTop $(SRC)
+
+compile:
+	verilator $(VFLAGS) $(SRC) $(SIM_CPP)
+
+# Verilator でシミュレーション実行
+run: compile
+	mkdir -p $(LOG_DIR)
+	./$(VERILATOR_OBJ_DIR)/VTop
+
+wave: compile
+	./$(VERILATOR_OBJ_DIR)/VTop
+	gtkwave waveform.vcd
+
+clean:
+	rm -rf $(VERILATOR_OBJ_DIR) $(LOG_DIR) waveform.vcd gprof.log profcfunc.log kernel.hex
