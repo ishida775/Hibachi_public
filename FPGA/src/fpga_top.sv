@@ -1,6 +1,6 @@
 `timescale 1ns / 1ps
 `include "HART_DEFS.svh"
-`include "MemoryLayout.svh"
+`include "CACHE_PROPS.svh"
 
 module fpga_top (
     // pmod出力
@@ -106,7 +106,8 @@ module fpga_top (
 
     output logic [3:0] axi_dcache_port_awqos,
     output logic [3:0] axi_dcache_port_arqos,
-    input logic clock_in, reset_in
+    input logic clock_in,
+    reset_in
 );
   import COMMON_PARAMS::*;
   import HART_DEFS::*;
@@ -132,10 +133,20 @@ module fpga_top (
   logic [7:0] rx_data, tx_data;
   logic rx_valid, rx_ready, tx_valid, tx_ready;
   CoreSystem system_i (
-      .clock(cpu_clock), .reset(cpu_reset),
-      .mm_icache_port, .mm_dcache_port, .req_to_fb, .res_from_fb, .fb_full,
+      .clock(cpu_clock),
+      .reset(cpu_reset),
+      .mm_icache_port,
+      .mm_dcache_port,
+      .req_to_fb,
+      .res_from_fb,
+      .fb_full,
       .active_list_busy(led1),
-      .rx_data, .rx_valid, .rx_ready, .tx_data, .tx_valid, .tx_ready
+      .rx_data,
+      .rx_valid,
+      .rx_ready,
+      .tx_data,
+      .tx_valid,
+      .tx_ready
   );
 
   assign res_from_fb = '0;

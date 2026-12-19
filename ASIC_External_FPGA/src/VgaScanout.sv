@@ -19,13 +19,13 @@ module VgaScanout #(
 
     // 640x480@60Hz のタイミング
     parameter int unsigned H_ACTIVE = 640,
-    parameter int unsigned H_FRONT = 16,
-    parameter int unsigned H_SYNC = 96,
-    parameter int unsigned H_BACK = 48,
+    parameter int unsigned H_FRONT  = 16,
+    parameter int unsigned H_SYNC   = 96,
+    parameter int unsigned H_BACK   = 48,
     parameter int unsigned V_ACTIVE = 480,
-    parameter int unsigned V_FRONT = 10,
-    parameter int unsigned V_SYNC = 2,
-    parameter int unsigned V_BACK = 33
+    parameter int unsigned V_FRONT  = 10,
+    parameter int unsigned V_SYNC   = 2,
+    parameter int unsigned V_BACK   = 33
 ) (
     input logic rst,  // 非同期,Highでリセット
 
@@ -40,11 +40,11 @@ module VgaScanout #(
     output logic                      m_axi_arvalid,
     input  logic                      m_axi_arready,
 
-    input  logic [            63:0] m_axi_rdata,
-    input  logic [             1:0] m_axi_rresp,
-    input  logic                    m_axi_rlast,
-    input  logic                    m_axi_rvalid,
-    output logic                    m_axi_rready,
+    input  logic [63:0] m_axi_rdata,
+    input  logic [ 1:0] m_axi_rresp,
+    input  logic        m_axi_rlast,
+    input  logic        m_axi_rvalid,
+    output logic        m_axi_rready,
 
     // ---- VGA出力 (pix_clk) ----
     input  logic       pix_clk,
@@ -208,7 +208,7 @@ module VgaScanout #(
       // 新しいフレームの要求. 読み出し中なら今のバーストが終わってから切り替える.
       if (tag_sync[2] != fetch_tag && !in_burst) begin
         fetch_tag <= tag_sync[2];
-        fetching <= 1;
+        fetching  <= 1;
         burst_cnt <= '0;
       end else if (fetching && !in_burst) begin
         if (burst_cnt == NUM_BURSTS) begin
@@ -223,11 +223,11 @@ module VgaScanout #(
 
       if (m_axi_arvalid && m_axi_arready) begin
         m_axi_arvalid <= 0;
-        m_axi_rready <= 1;
+        m_axi_rready  <= 1;
       end
 
       if (m_axi_rvalid && m_axi_rready) begin
-        fifo_wen <= 1;
+        fifo_wen   <= 1;
         fifo_wdata <= {fetch_tag, m_axi_rdata};
         if (m_axi_rlast) begin
           m_axi_rready <= 0;

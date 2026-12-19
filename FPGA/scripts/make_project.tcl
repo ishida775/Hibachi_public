@@ -25,6 +25,9 @@ proc checkRequiredFiles { origin_dir} {
  "[file normalize "$origin_dir/FPGA/src/AXI_memory_arbiter_buf.sv"]"\
  "[file normalize "$origin_dir/src/ArithmeticUnit.sv"]"\
  "[file normalize "$origin_dir/src/BTB.sv"]"\
+ "[file normalize "$origin_dir/src/MicroBTB.sv"]"\
+ "[file normalize "$origin_dir/common_modules/AsyncFifo.sv"]"\
+ "[file normalize "$origin_dir/FPGA/src/VgaScanout.sv"]"\
  "[file normalize "$origin_dir/src/BootLoader.sv"]"\
  "[file normalize "$origin_dir/src/CLINT.sv"]"\
  "[file normalize "$origin_dir/src/CSRInit.sv"]"\
@@ -227,6 +230,9 @@ set files [list \
  [file normalize "${origin_dir}/FPGA/src/AXI_memory_arbiter_buf.sv"] \
  [file normalize "${origin_dir}/src/ArithmeticUnit.sv"] \
  [file normalize "${origin_dir}/src/BTB.sv"] \
+ [file normalize "${origin_dir}/src/MicroBTB.sv"] \
+ [file normalize "${origin_dir}/common_modules/AsyncFifo.sv"] \
+ [file normalize "${origin_dir}/FPGA/src/VgaScanout.sv"] \
  [file normalize "${origin_dir}/src/BootLoader.sv"] \
  [file normalize "${origin_dir}/src/CLINT.sv"] \
  [file normalize "${origin_dir}/src/CSRInit.sv"] \

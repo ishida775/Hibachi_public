@@ -1,7 +1,11 @@
 {
   "editor.formatOnSave": true,
   "verilog.linting.linter": "verilator",
-  "verilog.linting.verilator.arguments": "-Wno-DECLFILENAME --unroll-count 300 --lint-only",
+  "verilog.linting.verilator.arguments": "-Wno-DECLFILENAME --unroll-count 300 -DFPGA_COMPILE",
+  "verilog.linting.verilator.includePath": [
+    "src",
+    "common_modules"
+  ],
   "verilog.languageServer.veribleVerilogLs.enabled": true,
   "verilog.languageServer.veribleVerilogLs.path": "/opt/verible/bin/verible-verilog-ls",
   "verilog.languageServer.veribleVerilogLs.arguments": "--rules=-parameter-name-style,-line-length",

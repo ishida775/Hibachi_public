@@ -8,24 +8,27 @@
 // -----------------------------------
 // ビルド時に ASIC_COMPILE と FPGA_COMPILE のどちらか一方を指定する。
 // シミュレーション時は VERILATOR_COMPILE も指定する。
+// Verible が非選択分岐の `error を未定義マクロと判定するため、展開を遅らせる。
+`define HIBACHI_CONFIG_ERROR(msg) `error msg
 `ifdef ASIC_COMPILE
-  `ifdef FPGA_COMPILE
-    `error "ASIC_COMPILE and FPGA_COMPILE are mutually exclusive"
-  `endif
-  `ifdef VERILATOR_COMPILE
-    `define ASIC_VERILATOR_COMPILE
-  `else
-    `define ASIC_SYNTH_COMPILE
-  `endif
-`elsif FPGA_COMPILE
-  `ifdef VERILATOR_COMPILE
-    `define FPGA_VERILATOR_COMPILE
-  `else
-    `define FPGA_SYNTH_COMPILE
-  `endif
-`else
-  `error "Define either ASIC_COMPILE or FPGA_COMPILE"
+`ifdef FPGA_COMPILE
+`HIBACHI_CONFIG_ERROR("ASIC_COMPILE and FPGA_COMPILE are mutually exclusive")
 `endif
+`ifdef VERILATOR_COMPILE
+`define ASIC_VERILATOR_COMPILE
+`else
+`define ASIC_SYNTH_COMPILE
+`endif
+`elsif FPGA_COMPILE
+`ifdef VERILATOR_COMPILE
+`define FPGA_VERILATOR_COMPILE
+`else
+`define FPGA_SYNTH_COMPILE
+`endif
+`else
+`HIBACHI_CONFIG_ERROR("Define either ASIC_COMPILE or FPGA_COMPILE")
+`endif
+`undef HIBACHI_CONFIG_ERROR
 
 // 旧来の名前. FPGA向けにVivadoで合成する場合（FPGA_SYNTH_COMPILE）と同じ意味.
 // 実機向けIOの切り替えには`ifndef VERILATOR_COMPILEを使う.

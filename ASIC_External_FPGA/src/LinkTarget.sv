@@ -48,7 +48,8 @@ module LinkTarget #(
     input  logic [W-1:0] link_req_data,
     input  logic         link_req_valid,
     input  logic         link_req_first,
-    output logic         link_rsp_clk, link_rsp_first,
+    output logic         link_rsp_clk,
+    link_rsp_first,
     output logic [W-1:0] link_rsp_data,
     output logic         link_rsp_valid,
 
@@ -101,7 +102,8 @@ module LinkTarget #(
     output logic axi_error,
     // DRAMの範囲外への要求が来たら1になる(リセットまで保持).
     output logic addr_error,
-    output logic l2_hit, l2_miss
+    output logic l2_hit,
+    l2_miss
 );
 
   // aclk側のリセット(非同期アサート,同期ネゲート).
@@ -130,35 +132,66 @@ module LinkTarget #(
 `endif
   if (USE_L2) begin : g_l2
     BlockingL2 #(
-        .LINES(L2_LINES), .HIT_LATENCY(L2_LATENCY), .FB_BASE(FB_AXI_ADDR),
-        .ADDR_WIDTH(AXI_ADDR_WIDTH), .ID_WIDTH(AXI_ID_WIDTH)
+        .LINES(L2_LINES),
+        .HIT_LATENCY(L2_LATENCY),
+        .FB_BASE(FB_AXI_ADDR),
+        .ADDR_WIDTH(AXI_ADDR_WIDTH),
+        .ID_WIDTH(AXI_ID_WIDTH)
     ) cache (
-        .aclk, .arst, .hit_event(l2_hit), .miss_event(l2_miss),
-        .s_awid(cpu_awid), .m_awid(m_axi_awid),
-        .s_awaddr(cpu_awaddr), .m_awaddr(m_axi_awaddr),
-        .s_awlen(cpu_awlen), .m_awlen(m_axi_awlen),
-        .s_awvalid(cpu_awvalid), .m_awvalid(m_axi_awvalid),
-        .s_awready(cpu_awready), .m_awready(m_axi_awready),
-        .s_wdata(cpu_wdata), .m_wdata(m_axi_wdata),
-        .s_wstrb(cpu_wstrb), .m_wstrb(m_axi_wstrb),
-        .s_wlast(cpu_wlast), .m_wlast(m_axi_wlast),
-        .s_wvalid(cpu_wvalid), .m_wvalid(m_axi_wvalid),
-        .s_wready(cpu_wready), .m_wready(m_axi_wready),
-        .s_bid(cpu_bid), .m_bid(m_axi_bid),
-        .s_bresp(cpu_bresp), .m_bresp(m_axi_bresp),
-        .s_bvalid(cpu_bvalid), .m_bvalid(m_axi_bvalid),
-        .s_bready(cpu_bready), .m_bready(m_axi_bready),
-        .s_arid(cpu_arid), .m_arid(m_axi_arid),
-        .s_araddr(cpu_araddr), .m_araddr(m_axi_araddr),
-        .s_arlen(cpu_arlen), .m_arlen(m_axi_arlen),
-        .s_arvalid(cpu_arvalid), .m_arvalid(m_axi_arvalid),
-        .s_arready(cpu_arready), .m_arready(m_axi_arready),
-        .s_rid(cpu_rid), .m_rid(m_axi_rid),
-        .s_rdata(cpu_rdata), .m_rdata(m_axi_rdata),
-        .s_rresp(cpu_rresp), .m_rresp(m_axi_rresp),
-        .s_rlast(cpu_rlast), .m_rlast(m_axi_rlast),
-        .s_rvalid(cpu_rvalid), .m_rvalid(m_axi_rvalid),
-        .s_rready(cpu_rready), .m_rready(m_axi_rready)
+        .aclk,
+        .arst,
+        .hit_event(l2_hit),
+        .miss_event(l2_miss),
+        .s_awid(cpu_awid),
+        .m_awid(m_axi_awid),
+        .s_awaddr(cpu_awaddr),
+        .m_awaddr(m_axi_awaddr),
+        .s_awlen(cpu_awlen),
+        .m_awlen(m_axi_awlen),
+        .s_awvalid(cpu_awvalid),
+        .m_awvalid(m_axi_awvalid),
+        .s_awready(cpu_awready),
+        .m_awready(m_axi_awready),
+        .s_wdata(cpu_wdata),
+        .m_wdata(m_axi_wdata),
+        .s_wstrb(cpu_wstrb),
+        .m_wstrb(m_axi_wstrb),
+        .s_wlast(cpu_wlast),
+        .m_wlast(m_axi_wlast),
+        .s_wvalid(cpu_wvalid),
+        .m_wvalid(m_axi_wvalid),
+        .s_wready(cpu_wready),
+        .m_wready(m_axi_wready),
+        .s_bid(cpu_bid),
+        .m_bid(m_axi_bid),
+        .s_bresp(cpu_bresp),
+        .m_bresp(m_axi_bresp),
+        .s_bvalid(cpu_bvalid),
+        .m_bvalid(m_axi_bvalid),
+        .s_bready(cpu_bready),
+        .m_bready(m_axi_bready),
+        .s_arid(cpu_arid),
+        .m_arid(m_axi_arid),
+        .s_araddr(cpu_araddr),
+        .m_araddr(m_axi_araddr),
+        .s_arlen(cpu_arlen),
+        .m_arlen(m_axi_arlen),
+        .s_arvalid(cpu_arvalid),
+        .m_arvalid(m_axi_arvalid),
+        .s_arready(cpu_arready),
+        .m_arready(m_axi_arready),
+        .s_rid(cpu_rid),
+        .m_rid(m_axi_rid),
+        .s_rdata(cpu_rdata),
+        .m_rdata(m_axi_rdata),
+        .s_rresp(cpu_rresp),
+        .m_rresp(m_axi_rresp),
+        .s_rlast(cpu_rlast),
+        .m_rlast(m_axi_rlast),
+        .s_rvalid(cpu_rvalid),
+        .m_rvalid(m_axi_rvalid),
+        .s_rready(cpu_rready),
+        .m_rready(m_axi_rready)
     );
   end else begin : g_direct
     assign l2_hit = 0;
@@ -242,7 +275,7 @@ module LinkTarget #(
     automatic logic [CMD_BITS-1:0] buf_next;
     automatic logic [BEAT_CNT_WIDTH-1:0] cnt_next;
     buf_next = first_q ? '0 : rx_buf;
-    buf_next[(first_q ? 0 : 32'(rx_cnt))*W+:W] = in_data_q;
+    buf_next[(first_q?0 : 32'(rx_cnt))*W+:W] = in_data_q;
     cnt_next = first_q ? BEAT_CNT_WIDTH'(1) : rx_cnt + 1'b1;
     cmd_wen = 0;
     cmd_wdata = buf_next;
@@ -269,8 +302,11 @@ module LinkTarget #(
       in_data_q <= link_req_data;
       xfer_q <= link_req_valid;
       first_q <= link_req_first;
-      reserved <= reserved + ($clog2(CMD_FIFO_DEPTH)+1)'(grant)
-                           - ($clog2(CMD_FIFO_DEPTH)+1)'(cmd_wen);
+      reserved <= reserved + ($clog2(
+          CMD_FIFO_DEPTH
+      ) + 1)'(grant) - ($clog2(
+          CMD_FIFO_DEPTH
+      ) + 1)'(cmd_wen);
       if (xfer_q) begin
         rx_buf <= cmd_wen ? '0 : cmd_wdata;
         rx_cnt <= cmd_wen ? '0 : (first_q ? BEAT_CNT_WIDTH'(1) : rx_cnt + 1'b1);
@@ -295,7 +331,7 @@ module LinkTarget #(
   logic [255:0] tx_buf;
   logic [BEAT_CNT_WIDTH-1:0] tx_left;
 
-  assign grant = tx_left == 0 && rsp_empty && reserved < cmd_wfree;
+  assign grant   = tx_left == 0 && rsp_empty && reserved < cmd_wfree;
   assign rsp_ren = (tx_left == 0) && !rsp_empty;
 
   always_ff @(posedge link_clk or posedge rst) begin
@@ -323,7 +359,7 @@ module LinkTarget #(
         endcase
       end else begin
         link_rsp_valid <= 0;
-        link_rsp_data <= W'(grant);
+        link_rsp_data  <= W'(grant);
       end
     end
   end
@@ -436,7 +472,7 @@ module LinkTarget #(
   // ---- 要求の取り出し ----
   typedef enum logic [1:0] {
     S_IDLE,
-    S_WR    // AWとWを出している
+    S_WR  // AWとWを出している
   } state_t;
   state_t state;
 
@@ -444,7 +480,7 @@ module LinkTarget #(
   logic head_ext;
   logic head_is_wr;
   logic [1:0] head_kind;
-  logic [31:0] head_addr;   // 32Bの要求は32B境界にそろえたもの
+  logic [31:0] head_addr;  // 32Bの要求は32B境界にそろえたもの
   logic [31:0] head_len;
   logic head_outside;
   logic [26:0] head_line0, head_line1;
@@ -452,11 +488,11 @@ module LinkTarget #(
   logic rd_can_issue, wr_can_issue;
 
   always_comb begin
-    head_cmd = cmd_rdata[31:30];
-    head_ext = cmd_rdata[29];
+    head_cmd   = cmd_rdata[31:30];
+    head_ext   = cmd_rdata[29];
     head_is_wr = (head_cmd == CMD_WR_D || head_cmd == CMD_WR_M);
-    head_kind = (head_cmd == CMD_RD_I) ? RK_16 : (head_ext ? RK_32 : RK_8);
-    head_addr = {cmd_rdata[28:0], 3'b000};
+    head_kind  = (head_cmd == CMD_RD_I) ? RK_16 : (head_ext ? RK_32 : RK_8);
+    head_addr  = {cmd_rdata[28:0], 3'b000};
     if (head_ext && (head_cmd == CMD_RD_D || head_cmd == CMD_WR_D)) begin
       head_addr[4:0] = 5'b0;
       head_len = 32'd32;
@@ -466,11 +502,11 @@ module LinkTarget #(
       head_len = 32'd8;
     end
     head_outside = !in_dram(head_addr, head_len);
-    head_line0 = head_addr[31:5];
-    head_line1 = 27'((head_addr + head_len - 32'd1) >> 5);
+    head_line0   = head_addr[31:5];
+    head_line1   = 27'((head_addr + head_len - 32'd1) >> 5);
 
     // 同じラインの完了していない書き込み/読み出しがあるか.
-    rd_conflict = 0;
+    rd_conflict  = 0;
     for (int unsigned k = 0; k < MAX_WR_OST; k++) begin
       if (wtrk_valid[k] && wtrk[k] >= head_line0 && wtrk[k] <= head_line1) rd_conflict = 1;
     end
@@ -545,8 +581,8 @@ module LinkTarget #(
               state <= S_WR;
             end else begin
               // 16Bの読み出しが8B境界から始まる場合もINCRの2ビートで読む(4KB境界をまたぐ場合は未対応).
-              cpu_araddr <= to_axi_addr(head_addr);
-              cpu_arlen <= (head_kind == RK_8) ? 8'd0 : (head_kind == RK_16 ? 8'd1 : 8'd3);
+              cpu_araddr  <= to_axi_addr(head_addr);
+              cpu_arlen   <= (head_kind == RK_8) ? 8'd0 : (head_kind == RK_16 ? 8'd1 : 8'd3);
               cpu_arvalid <= 1;
             end
           end
@@ -562,7 +598,7 @@ module LinkTarget #(
           if (cpu_wvalid && cpu_wready) begin
             if (wr_idx == wr_last_idx) begin
               cpu_wvalid <= 0;
-              cpu_wlast <= 0;
+              cpu_wlast  <= 0;
               w_fin = 1;
             end else begin
               automatic logic [1:0] n = wr_idx + 1'b1;
@@ -587,7 +623,12 @@ module LinkTarget #(
   // 出した読み出し/書き込みを記録する.
   always_comb begin
     rtrk_push = cmd_ren && !head_is_wr;
-    rtrk_push_data = '{kind: head_kind, fake: head_outside, line0: head_line0, line1: head_line1};
+    rtrk_push_data = '{
+        kind: head_kind,
+        fake: head_outside,
+        line0: head_line0,
+        line1: head_line1
+    };
     wtrk_push = cmd_ren && head_is_wr && !head_outside;
     cpu_bready = (wtrk_cnt != 0);
     wtrk_pop = cpu_bvalid && cpu_bready;
@@ -595,8 +636,8 @@ module LinkTarget #(
 
   always_ff @(posedge aclk or posedge arst) begin
     if (arst) begin
-      wtrk_wp <= '0;
-      wtrk_rp <= '0;
+      wtrk_wp  <= '0;
+      wtrk_rp  <= '0;
       wtrk_cnt <= '0;
       for (int unsigned k = 0; k < MAX_WR_OST; k++) wtrk_valid[k] <= 0;
     end else begin
@@ -619,9 +660,9 @@ module LinkTarget #(
   rtrk_t rtrk_head;
 
   always_comb begin
-    rtrk_head = rtrk[rtrk_rp];
+    rtrk_head  = rtrk[rtrk_rp];
     cpu_rready = (rtrk_cnt != 0) && !rtrk_head.fake;
-    rtrk_pop = (rtrk_cnt != 0) && (rtrk_head.fake || (cpu_rvalid && cpu_rlast));
+    rtrk_pop   = (rtrk_cnt != 0) && (rtrk_head.fake || (cpu_rvalid && cpu_rlast));
   end
 
   always_ff @(posedge aclk or posedge arst) begin
@@ -641,7 +682,7 @@ module LinkTarget #(
       end
       if (rtrk_cnt != 0) begin
         if (rtrk_head.fake) begin
-          rsp_wen <= 1;
+          rsp_wen   <= 1;
           rsp_wdata <= {rtrk_head.kind, 256'h0};
         end else if (cpu_rvalid) begin
           automatic logic [255:0] buf_next = rd_buf;
@@ -652,7 +693,7 @@ module LinkTarget #(
             rd_beat <= '0;
             rd_buf <= '0;
           end else begin
-            rd_buf <= buf_next;
+            rd_buf  <= buf_next;
             rd_beat <= rd_beat + 1'b1;
           end
         end

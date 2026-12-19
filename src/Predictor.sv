@@ -43,6 +43,15 @@ module Predictor
   localparam int INIT_ENTRIES = (BASE_ENTRIES > TAGGED_ENTRIES) ? BASE_ENTRIES : TAGGED_ENTRIES;
   localparam int INIT_BITS = $clog2(INIT_ENTRIES);
 
+  // [2026-12-19] 面積削減のため,RAMの構成を変えた(SRAMマクロ 20個 -> 5個).
+  //  - フェッチグループはNUM_OF_FETCH*4byte境界に揃っているので,グループ内の全スロットは
+  //    各テーブルで同じ索引・同じタグを引く. そこでスロット(=旧バンク)ごとのRAMを,
+  //    1行にNUM_OF_FETCHスロット分のエントリを持つ幅の広いRAM 1本にまとめた.
+  //  - 予測用と学習用で別々に持っていた読み出しコピーをやめ,1本の読み出しポートを共有する.
+  //    学習要求はtrain_queueに積み,予測が読み出しポートを使わないサイクル(ストールなど)に読み,
+  //    次のサイクルに行全体を書き戻す(読み出し-変更-書き込み).
+  //    同じサイクルの書き込みはRAMのラッパがバイパスするので,同じ行への連続した学習も正しく積み上がる.
+  //  - train_queueが満杯のときに来た学習要求は捨てる(予測を優先する).
   typedef struct packed {
     logic valid;
     logic [TAG_WIDTH-1:0] tag;
@@ -52,12 +61,16 @@ module Predictor
   typedef struct packed {
     logic valid;
     logic taken;
+    logic [BANK_WIDTH-1:0] slot;  // 行の中のどのスロットのエントリか.
     logic [BASE_BITS-1:0] base_idx;
     logic [TABLES-1:0][INDEX_BITS-1:0] idx;
     logic [TABLES-1:0][TAG_WIDTH-1:0] tag;
   } training_t;
 
-  // Physical banks depend only on PC, so consecutive fetch slots never conflict.
+  localparam int TRAINQ_SIZE = 8;
+  localparam int TRAINQ_IDX_WIDTH = $clog2(TRAINQ_SIZE);
+
+  // スロット(グループ内の位置). 同じグループのスロットは衝突しない.
   function automatic logic [BANK_WIDTH-1:0] bank_of(input logic [VADDR_WIDTH-1:0] pc);
     return BANK_WIDTH'((pc >> 2) & (VADDR_WIDTH'(NUM_OF_FETCH)-VADDR_WIDTH'(1)));
   endfunction
@@ -105,37 +118,43 @@ module Predictor
   logic [HISTORY_BITS-1:0] query_hist_q;
   logic initialized;
   logic [INIT_BITS-1:0] init_idx;
-  training_t training[NUM_OF_FETCH], training_q[NUM_OF_FETCH];
 
-  logic [BASE_BITS-1:0] base_ridx[2][NUM_OF_FETCH];
-  logic [1:0] base_rdata[2][NUM_OF_FETCH];
-  logic base_we[NUM_OF_FETCH];
-  logic [BASE_BITS-1:0] base_widx[NUM_OF_FETCH];
-  logic [1:0] base_wdata[NUM_OF_FETCH];
-  logic [INDEX_BITS-1:0] tagged_ridx[2][NUM_OF_FETCH][TABLES];
-  entry_t tagged_rdata[2][NUM_OF_FETCH][TABLES];
-  logic tagged_we[NUM_OF_FETCH][TABLES];
-  logic [INDEX_BITS-1:0] tagged_widx[NUM_OF_FETCH][TABLES];
-  entry_t tagged_wdata[NUM_OF_FETCH][TABLES];
-  logic [TABLES-1:0][TAG_WIDTH-1:0] query_tag[NUM_OF_FETCH], query_tag_q[NUM_OF_FETCH];
+  // 学習要求のキュー.
+  training_t train_queue[TRAINQ_SIZE];
+  logic [TRAINQ_IDX_WIDTH-1:0] trainq_rp, trainq_wp;
+  logic [TRAINQ_IDX_WIDTH:0] trainq_num;
+  // このサイクルに来た学習要求(古い順).
+  training_t training[NUM_OF_GRADUATE];
+  // このサイクルに読み出しポートを学習に使うか. 使ったものはtraining_qとして次のサイクルに書き戻す.
+  logic train_issue;
+  training_t training_q;
+
+  // RAM(1行にNUM_OF_FETCHスロット分).
+  logic [BASE_BITS-1:0] base_ridx;
+  logic [NUM_OF_FETCH-1:0][1:0] base_rdata;
+  logic base_we;
+  logic [BASE_BITS-1:0] base_widx;
+  logic [NUM_OF_FETCH-1:0][1:0] base_wdata;
+  logic [INDEX_BITS-1:0] tagged_ridx[TABLES];
+  entry_t [NUM_OF_FETCH-1:0] tagged_rdata[TABLES];
+  logic tagged_we[TABLES];
+  logic [INDEX_BITS-1:0] tagged_widx[TABLES];
+  entry_t [NUM_OF_FETCH-1:0] tagged_wdata[TABLES];
+
+  // 予測の問い合わせ.
+  logic query_any;  // このサイクルに予測で読み出しポートを使うか.
+  logic [VADDR_WIDTH-1:0] query_pc;  // 問い合わせるグループのアドレス(有効なスロットのどれか).
+  logic [TABLES-1:0][TAG_WIDTH-1:0] query_tag, query_tag_q;
   logic [BANK_WIDTH-1:0] slot_bank_q[NUM_OF_FETCH];
   logic [NUM_OF_FETCH-1:0] query_valid_q;
 
-  // Two read copies, prediction and training, share every write. The RAM wrapper
-  // forwards coincident writes, including back-to-back updates to the same entry.
-  for (genvar p = 0; p < 2; p++) begin : g_read
-    for (genvar b = 0; b < NUM_OF_FETCH; b++) begin : g_bank
-      ram_1r1w_bram #(.RAM_WIDTH(2), .RAM_DEPTH(BASE_ENTRIES)) base_ram (
-          .clock(clock), .r_en(initialized), .r_ram_idx(base_ridx[p][b]),
-          .r_data(base_rdata[p][b]), .w_en(base_we[b]),
-          .w_ram_idx(base_widx[b]), .w_data(base_wdata[b]));
-      for (genvar t = 0; t < TABLES; t++) begin : g_table
-        ram_1r1w_bram #(.RAM_WIDTH($bits(entry_t)), .RAM_DEPTH(TAGGED_ENTRIES)) tagged_ram (
-            .clock(clock), .r_en(initialized), .r_ram_idx(tagged_ridx[p][b][t]),
-            .r_data(tagged_rdata[p][b][t]), .w_en(tagged_we[b][t]),
-            .w_ram_idx(tagged_widx[b][t]), .w_data(tagged_wdata[b][t]));
-      end
-    end
+  ram_1r1w_bram #(.RAM_WIDTH(NUM_OF_FETCH * 2), .RAM_DEPTH(BASE_ENTRIES)) base_ram (
+      .clock(clock), .r_en(initialized), .r_ram_idx(base_ridx), .r_data(base_rdata),
+      .w_en(base_we), .w_ram_idx(base_widx), .w_data(base_wdata));
+  for (genvar t = 0; t < TABLES; t++) begin : g_table
+    ram_1r1w_bram #(.RAM_WIDTH(NUM_OF_FETCH * $bits(entry_t)), .RAM_DEPTH(TAGGED_ENTRIES)) tagged_ram (
+        .clock(clock), .r_en(initialized), .r_ram_idx(tagged_ridx[t]), .r_data(tagged_rdata[t]),
+        .w_en(tagged_we[t]), .w_ram_idx(tagged_widx[t]), .w_data(tagged_wdata[t]));
   end
 
   always_comb begin
@@ -143,36 +162,39 @@ module Predictor
     if (flush_in || stall_in) pc_in = '{default: '0};
     else if (pending) pc_in = pending_pc;
 
-    for (int p = 0; p < 2; p++)
-      for (int b = 0; b < NUM_OF_FETCH; b++) begin
-        base_ridx[p][b] = '0;
-        for (int t = 0; t < TABLES; t++) tagged_ridx[p][b][t] = '0;
-      end
-    query_tag = '{default: '0};
-    for (int s = 0; s < NUM_OF_FETCH; s++) begin
+    query_any = 0;
+    query_pc  = '0;
+    for (int s = NUM_OF_FETCH - 1; s >= 0; s--) begin
       if (pc_in[s].valid) begin
-        base_ridx[0][bank_of(pc_in[s].vaddr)] = base_index(pc_in[s].vaddr);
-        for (int t = 0; t < TABLES; t++) begin
-          tagged_ridx[0][bank_of(pc_in[s].vaddr)][t] = table_index(pc_in[s].vaddr, history, t);
-          query_tag[bank_of(pc_in[s].vaddr)][t] = table_tag(pc_in[s].vaddr, history, t);
-        end
+        query_any = 1;
+        query_pc  = pc_in[s].vaddr;
       end
     end
+    for (int t = 0; t < TABLES; t++) query_tag[t] = table_tag(query_pc, history, t);
 
-    // Training samples the youngest feedback when multiple retired branches target
-    // one bank in the same cycle; only that cycle's older counter update is omitted.
+    // 読み出しポートの割り当て. 予測を優先し,空いていればキューの先頭の学習を読む.
+    train_issue = initialized && !query_any && trainq_num != 0;
+    if (train_issue) begin
+      base_ridx = train_queue[trainq_rp].base_idx;
+      for (int t = 0; t < TABLES; t++) tagged_ridx[t] = train_queue[trainq_rp].idx[t];
+    end else begin
+      base_ridx = base_index(query_pc);
+      for (int t = 0; t < TABLES; t++) tagged_ridx[t] = table_index(query_pc, history, t);
+    end
+
     // [2026-12-07] 学習の索引には,予測時に使った履歴(feedback.ghist)を使う.
     // コミット済みの履歴は,takenになった分岐/ジャンプだけをプログラム順に積む.
     retired_history_next = retired_history;
     training = '{default: '0};
     for (int s = 0; s < NUM_OF_GRADUATE; s++) begin
       if (feedback[s].valid) begin
-        training[bank_of(feedback[s].op_addr)].valid = 1;
-        training[bank_of(feedback[s].op_addr)].taken = feedback[s].taken;
-        training[bank_of(feedback[s].op_addr)].base_idx = base_index(feedback[s].op_addr);
+        training[s].valid = 1;
+        training[s].taken = feedback[s].taken;
+        training[s].slot = bank_of(feedback[s].op_addr);
+        training[s].base_idx = base_index(feedback[s].op_addr);
         for (int t = 0; t < TABLES; t++) begin
-          training[bank_of(feedback[s].op_addr)].idx[t] = table_index(feedback[s].op_addr, feedback[s].ghist, t);
-          training[bank_of(feedback[s].op_addr)].tag[t] = table_tag(feedback[s].op_addr, feedback[s].ghist, t);
+          training[s].idx[t] = table_index(feedback[s].op_addr, feedback[s].ghist, t);
+          training[s].tag[t] = table_tag(feedback[s].op_addr, feedback[s].ghist, t);
         end
         if (feedback[s].taken) retired_history_next = ghist_push(retired_history_next, feedback[s].op_addr);
       end
@@ -182,10 +204,6 @@ module Predictor
     if (flush_full) history_next = retired_history_next;
     else if (ghist_restore.valid) history_next = ghist_restore.ghist;
     else if (ubtb_push.valid) history_next = ghist_push(history, ubtb_push.addr);
-    for (int b = 0; b < NUM_OF_FETCH; b++) begin
-      base_ridx[1][b] = training[b].base_idx;
-      for (int t = 0; t < TABLES; t++) tagged_ridx[1][b][t] = training[b].idx[t];
-    end
   end
 
   assign pred_ghist = query_hist_q;
@@ -194,80 +212,79 @@ module Predictor
     pred_taken = '0;
     for (int s = 0; s < NUM_OF_FETCH; s++) begin
       if (query_valid_q[s] && initialized) begin
-        pred_taken[s] = base_rdata[0][slot_bank_q[s]][1];
+        pred_taken[s] = base_rdata[slot_bank_q[s]][1];
         // Ascending overwrite selects the longest matching history.
         for (int t = 0; t < TABLES; t++) begin
-          if (tagged_rdata[0][slot_bank_q[s]][t].valid &&
-              tagged_rdata[0][slot_bank_q[s]][t].tag == query_tag_q[slot_bank_q[s]][t])
-            pred_taken[s] = tagged_rdata[0][slot_bank_q[s]][t].ctr[2];
+          if (tagged_rdata[t][slot_bank_q[s]].valid &&
+              tagged_rdata[t][slot_bank_q[s]].tag == query_tag_q[t])
+            pred_taken[s] = tagged_rdata[t][slot_bank_q[s]].ctr[2];
         end
       end
     end
   end
 
+  // 学習の書き戻し. 読んだ行のうち,学習したスロットのエントリだけを変えて行全体を書く.
   always_comb begin
-    base_we = '{default: 0};
-    base_widx = '{default: '0};
-    base_wdata = '{default: '0};
-    for (int b = 0; b < NUM_OF_FETCH; b++)
+    automatic int provider = -1;
+    automatic logic [BANK_WIDTH-1:0] b = training_q.slot;
+    automatic logic prediction = base_rdata[b][1];
+    automatic logic alternate = base_rdata[b][1];
+    automatic logic allocated = 0;
+    base_we = 0;
+    base_widx = '0;
+    base_wdata = base_rdata;
+    for (int t = 0; t < TABLES; t++) begin
+      tagged_we[t] = 0;
+      tagged_widx[t] = '0;
+      tagged_wdata[t] = tagged_rdata[t];
+    end
+    // Sequential scrub preserves RAM inference instead of resetting all bits.
+    if (!initialized && !reset) begin
+      base_we = int'(init_idx) < BASE_ENTRIES;
+      base_widx = BASE_BITS'(init_idx);
+      base_wdata = '{default: 2'b01};  // weakly not taken
       for (int t = 0; t < TABLES; t++) begin
-        tagged_we[b][t] = 0;
-        tagged_widx[b][t] = '0;
-        tagged_wdata[b][t] = '0;
+        tagged_we[t] = int'(init_idx) < TAGGED_ENTRIES;
+        tagged_widx[t] = INDEX_BITS'(init_idx);
+        tagged_wdata[t] = '0;
       end
-    for (int b = 0; b < NUM_OF_FETCH; b++) begin
-      automatic int provider = -1;
-      automatic logic prediction = base_rdata[1][b][1];
-      automatic logic alternate = base_rdata[1][b][1];
-      automatic logic allocated = 0;
-      // Sequential scrub preserves RAM inference instead of resetting all bits.
-      if (!initialized && !reset) begin
-        base_we[b] = int'(init_idx) < BASE_ENTRIES;
-        base_widx[b] = BASE_BITS'(init_idx);
-        base_wdata[b] = 2'b01; // weakly not taken
-        for (int t = 0; t < TABLES; t++) begin
-          tagged_we[b][t] = int'(init_idx) < TAGGED_ENTRIES;
-          tagged_widx[b][t] = INDEX_BITS'(init_idx);
+    end else if (initialized && !reset && training_q.valid) begin
+      for (int t = 0; t < TABLES; t++) begin
+        tagged_widx[t] = training_q.idx[t];
+        if (tagged_rdata[t][b].valid && tagged_rdata[t][b].tag == training_q.tag[t]) begin
+          provider = t;
+          alternate = prediction;
+          prediction = tagged_rdata[t][b].ctr[2];
         end
-      end else if (initialized && !reset && training_q[b].valid) begin
-        for (int t = 0; t < TABLES; t++) begin
-          tagged_widx[b][t] = training_q[b].idx[t];
-          tagged_wdata[b][t] = tagged_rdata[1][b][t];
-          if (tagged_rdata[1][b][t].valid && tagged_rdata[1][b][t].tag == training_q[b].tag[t]) begin
-            provider = t;
-            alternate = prediction;
-            prediction = tagged_rdata[1][b][t].ctr[2];
-          end
-        end
-        base_we[b] = 1;
-        base_widx[b] = training_q[b].base_idx;
-        if (training_q[b].taken)
-          base_wdata[b] = (base_rdata[1][b] == 3) ? 2'd3 : base_rdata[1][b] + 2'd1;
-        else base_wdata[b] = (base_rdata[1][b] == 0) ? 2'd0 : base_rdata[1][b] - 2'd1;
+      end
+      base_we = 1;
+      base_widx = training_q.base_idx;
+      if (training_q.taken)
+        base_wdata[b] = (base_rdata[b] == 3) ? 2'd3 : base_rdata[b] + 2'd1;
+      else base_wdata[b] = (base_rdata[b] == 0) ? 2'd0 : base_rdata[b] - 2'd1;
 
-        for (int t = 0; t < TABLES; t++) begin
-          if (t == provider) begin
-            tagged_we[b][t] = 1;
-            tagged_wdata[b][t].ctr = train_ctr(tagged_rdata[1][b][t].ctr, training_q[b].taken);
-            if (prediction != alternate)
-              tagged_wdata[b][t].useful = prediction == training_q[b].taken;
-          end
-          // Allocate one longer-history entry on a training misprediction.
-          if (t > provider && prediction != training_q[b].taken && !allocated &&
-              (!tagged_rdata[1][b][t].valid || !tagged_rdata[1][b][t].useful)) begin
-            tagged_we[b][t] = 1;
-            tagged_wdata[b][t] = '{valid: 1, tag: training_q[b].tag[t],
-                ctr: training_q[b].taken ? 3'd4 : 3'd3, useful: 0};
-            allocated = 1;
-          end
+      for (int t = 0; t < TABLES; t++) begin
+        if (t == provider) begin
+          tagged_we[t] = 1;
+          tagged_wdata[t][b].ctr = train_ctr(tagged_rdata[t][b].ctr, training_q.taken);
+          if (prediction != alternate)
+            tagged_wdata[t][b].useful = prediction == training_q.taken;
         end
-        // Allocation pressure ages useful bits without a full-table reset port.
-        if (prediction != training_q[b].taken && !allocated) begin
-          for (int t = 0; t < TABLES; t++) begin
-            if (t > provider) begin
-              tagged_we[b][t] = 1;
-              tagged_wdata[b][t].useful = 0;
-            end
+        // Allocate one longer-history entry on a training misprediction.
+        if (t > provider && prediction != training_q.taken && !allocated &&
+            (!tagged_rdata[t][b].valid || !tagged_rdata[t][b].useful)) begin
+          tagged_we[t] = 1;
+          tagged_wdata[t][b] = '{valid: 1, tag: training_q.tag[t],
+              ctr: training_q.taken ? 3'd4 : 3'd3, useful: 0};
+          allocated = 1;
+        end
+      end
+      // Allocation pressure ages useful bits without a full-table reset port.
+      if (prediction != training_q.taken && !allocated) begin
+        for (int t = 0; t < TABLES; t++) begin
+          if (t > provider) begin
+            tagged_we[t] = 1;
+            tagged_wdata[t][b].useful = 0;
           end
         end
       end
@@ -281,8 +298,12 @@ module Predictor
       history <= '0;
       retired_history <= '0;
       query_hist_q <= '0;
-      training_q <= '{default: '0};
-      query_tag_q <= '{default: '0};
+      train_queue <= '{default: '0};
+      trainq_rp <= '0;
+      trainq_wp <= '0;
+      trainq_num <= '0;
+      training_q <= '0;
+      query_tag_q <= '0;
       slot_bank_q <= '{default: '0};
       query_valid_q <= '0;
       pending <= 0;
@@ -295,7 +316,24 @@ module Predictor
       history <= history_next;
       retired_history <= retired_history_next;
       query_hist_q <= history;
-      training_q <= initialized ? training : '{default: '0};
+
+      // 学習キュー. 先頭を読み出したら外し,新しい要求は空きがある分だけ古い順に積む.
+      training_q <= train_issue ? train_queue[trainq_rp] : '0;
+      begin
+        automatic logic [TRAINQ_IDX_WIDTH-1:0] wp = trainq_wp;
+        automatic logic [TRAINQ_IDX_WIDTH:0] num = trainq_num - (TRAINQ_IDX_WIDTH+1)'(train_issue);
+        for (int s = 0; s < NUM_OF_GRADUATE; s++) begin
+          if (initialized && training[s].valid && int'(num) < TRAINQ_SIZE) begin
+            train_queue[wp] <= training[s];
+            wp = wp + 1'b1;
+            num = num + 1'b1;
+          end
+        end
+        trainq_wp <= wp;
+        trainq_num <= num;
+        if (train_issue) trainq_rp <= trainq_rp + 1'b1;
+      end
+
       query_tag_q <= query_tag;
       for (int s = 0; s < NUM_OF_FETCH; s++) begin
         slot_bank_q[s] <= bank_of(pc_in[s].vaddr);

@@ -8,18 +8,24 @@
 `include "MemoryLayout.svh"
 
 module Top (
-    mm_icache_if.client mm_icache_port,
-    mm_dcache_if.client mm_dcache_port,
-    output HART_DEFS::device_req_t mmio_req_out,
-    input HART_DEFS::device_res_t mmio_res_in,
-    input logic mmio_full_in,
-    input logic [15:0] external_irq_in,
-    output HART_DEFS::ext_mmio_req_t req_to_fb,
-    input HART_DEFS::device_res_t res_from_fb,
-    input logic fb_full,
-    output logic active_list_busy,
-    input logic clock_in,
-    input logic reset_in
+    // 主記憶アクセス。各キャッシュが要求を送り、主記憶側から応答を受け取る。
+    mm_icache_if.client mm_icache_port,  // 命令キャッシュ用
+    mm_dcache_if.client mm_dcache_port,  // データキャッシュ用
+
+    // 外部周辺機器との MMIO。PLIC のレジスタアクセスはコア内部で処理する。
+    output HART_DEFS::device_req_t mmio_req_out,  // UART などへの読み書き要求
+    input HART_DEFS::device_res_t mmio_res_in,  // 周辺機器からの応答
+    input logic mmio_full_in,  // 1 でストアのコミットを抑止（CoreSystem では UART 送信 FIFO が満杯）
+    input logic [15:0] external_irq_in,  // PLIC への割り込み要求。ビット番号が割り込み源 ID（UART は 10）
+
+    // フレームバッファ用の専用経路。LSU から DCache を通さずにアクセスする。
+    output HART_DEFS::ext_mmio_req_t req_to_fb,  // フレームバッファへの読み書き要求
+    input HART_DEFS::device_res_t res_from_fb,  // 読み出し応答
+    input logic fb_full,  // 1 でフレームバッファのロード発行とストアのコミットを抑止
+
+    output logic active_list_busy,  // Active List に使用中のエントリが 1 件以上あれば 1
+    input logic clock_in,  // CPU クロック
+    input logic reset_in  // CPU リセット（High で有効）
 
 );
   import HART_DEFS::*;
@@ -207,10 +213,8 @@ module Top (
     plic_req = '0;
     mmio_req_out = '0;
     if (device_req.valid) begin
-      if (MemoryLayout::get_device_name(device_req.paddr) == DN_PLIC)
-        plic_req = device_req;
-      else
-        mmio_req_out = device_req;
+      if (MemoryLayout::get_device_name(device_req.paddr) == DN_PLIC) plic_req = device_req;
+      else mmio_req_out = device_req;
     end
     device_res = plic_res.valid ? plic_res : mmio_res_in;
   end
@@ -1083,7 +1087,7 @@ module Top (
 
       // PLIC と外部 MMIO
       .device_req_out(device_req),
-      .device_res_in(device_res),
+      .device_res_in (device_res),
 
       // フレームバッファ
       .req_to_fb  (req_to_fb),
@@ -1271,8 +1275,8 @@ module Top (
   // PLIC, CLINT
   // --------------------------------------------------------------------------
   PLIC plic (
-      .clock  (cpu_clock),
-      .reset  (cpu_reset),
+      .clock(cpu_clock),
+      .reset(cpu_reset),
       .req_in(plic_req),
       .res_out(plic_res),
       .external_irq_in(external_irq_in),
