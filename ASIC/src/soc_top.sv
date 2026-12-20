@@ -155,12 +155,22 @@ module soc_top (
   logic fb_full;
   logic [7:0] rx_data, tx_data;
   logic rx_valid, rx_ready, tx_valid, tx_ready;
+  device_req_t ext_dev_req;
+  device_res_t ext_dev_res;
   CoreSystem system_i (
       .clock(cpu_clock), .reset(cpu_reset),
       .mm_icache_port, .mm_dcache_port, .req_to_fb, .res_from_fb, .fb_full,
       .active_list_busy(),
-      .rx_data, .rx_valid, .rx_ready, .tx_data, .tx_valid, .tx_ready
+      .dbg_status(),
+      .rx_data, .rx_valid, .rx_ready, .tx_data, .tx_valid, .tx_ready,
+      // [2026-12-19] 外部MMIOデバイス (DN_EXTDEV) はASICでは無い. 読み出しには0を返す.
+      .ext_dev_req, .ext_dev_res, .ext_irq('0)
   );
+  // 応答しないとLSUが止まるので,読み出しには次のサイクルに0を返す (Linuxのドライバは ID が合わずに使わない).
+  always_ff @(posedge cpu_clock) begin
+    if (cpu_reset) ext_dev_res <= '0;
+    else ext_dev_res <= '{valid: ext_dev_req.valid && !ext_dev_req.is_write, id: ext_dev_req.id, data: '0};
+  end
 
   // Normal mode: external host reads the TX byte or writes an RX byte at
   // word 0. Status is always visible in bits 9:8, including a peek at word 1.

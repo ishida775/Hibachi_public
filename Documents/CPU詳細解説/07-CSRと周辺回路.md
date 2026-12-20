@@ -1,6 +1,6 @@
 # CSRと割込みと周辺回路の内部構造
 
-[目次](README.md)に戻る。対象は[CSRUnit](../../src/CSRUnit.sv)、[CSRRF](../../src/CSRRF.sv)、[CSRInit](../../src/CSRInit.sv)、[Priv](../../src/Priv.sv)、[CLINT](../../src/CLINT.sv)、[PLIC](../../src/PLIC.sv)、[uart_device](../../src/uart_device.sv)、[uart_debug](../../FPGA/src/uart_debug.sv)、[BootLoader](../../src/BootLoader.sv)。
+[目次](README.md)に戻る。対象は[CSRUnit](../../src/CSRUnit.sv)、[CSRRF](../../src/CSRRF.sv)、[CSRInit](../../src/CSRInit.sv)、[Priv](../../src/Priv.sv)、[CLINT](../../src/CLINT.sv)、[PLIC](../../src/PLIC.sv)、[uart_device](../../src/uart_device.sv)、[uart_debug](../../FPGA_EMU/src/uart_debug.sv)、[BootLoader](../../src/BootLoader.sv)。
 
 ## 1 CSR操作の仮実行と確定
 

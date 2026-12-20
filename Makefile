@@ -83,7 +83,7 @@ clean_vitis:
 	rm -rf $(VITIS_WORKSPACES)
 
 clean_build:
-	rm -rf $(BUILD_DIR) vivado/build FPGA/build
+	rm -rf $(BUILD_DIR) vivado/build FPGA_EMU/build
 
 clean_sim:
 	$(MAKE) -C $(SIM_DIR) clean
@@ -110,3 +110,22 @@ desktop-rtl: linux_hex
 desktop: linux_hex
 	mkdir -p $(LINUX_OUT)/desktop
 	cd $(LINUX_OUT)/desktop && rm -f gui.ppm && wish $(abspath sim/ext_system/desktop.tcl) $(abspath test/linux/desktop_qemu.py) ../opensbi/platform/generic/firmware/fw_payload.bin
+
+# KV260 の PL と、同じモニタ形式を使う PS UART ローダをまとめて作る。
+VIVADO ?= vivado
+VITIS ?= vitis
+FPGA_SCRIPTS := FPGA_EMU/scripts
+.PHONY: project bitstream
+project:
+	@mkdir -p vivado
+	@if test -f vivado/project_1/project_1.xpr; then \
+		echo "Using existing vivado/project_1/project_1.xpr"; \
+	else \
+		$(VIVADO) -mode batch -source $(FPGA_SCRIPTS)/make_project.tcl; \
+	fi
+	@test -s vivado/project_1/project_1.xpr
+
+bitstream: project
+	$(VIVADO) -mode batch -source $(FPGA_SCRIPTS)/make_bitstream.tcl
+	$(VITIS) -s $(FPGA_SCRIPTS)/build_app.py
+	@test -s vitis/ws/app_component/build/app_component.elf

@@ -43,6 +43,7 @@
 `include "HART_DEFS.svh"
 `include "COMMON_PARAMS.svh"
 `include "CACHE_PROPS.svh"
+`include "MemoryLayout.svh"
 
 
 
@@ -696,6 +697,7 @@ module CacheCB
       tlb_search_result = tlb_res_search_by_id(
           reserved_tmb_idx_prev[i], read_req_prev[i].generation
       );
+      automatic logic fetch_access_fault;
       automatic logic read_req_paddr_valid = 0;
       automatic logic [PADDR_WIDTH-1:0] read_req_paddr = 0;
       automatic way_search_result_t way_search_result = '{default: 0};
@@ -712,6 +714,11 @@ module CacheCB
         read_req_paddr_valid = 1;
         read_req_paddr = tlb_search_result.paddr;
       end
+
+      // M-mode / Bare では ITLB を通らない。投機フェッチでも MMIO や未割当領域を
+      // MSHR に登録すると AXI のエラー応答で待ち続ける。IFQ に元の ID・世代で返す。
+      fetch_access_fault = CACHE_CAT == 1 && read_req_paddr_valid &&
+                           MemoryLayout::get_pma_type(read_req_paddr) != PMA_MEMORY;
 
       // 有効なエントリのうちタグに一致するものが存在するか.
       for (int unsigned way_idx = 0; way_idx < NUM_OF_WAYS; way_idx++) begin
@@ -793,21 +800,21 @@ module CacheCB
               db_in_cl_idx: read_req_prev[i].addr_db_aligned[DB_IN_CL_IDX_MSB:DB_IN_CL_IDX_LSB],
               state_per_db: BEFORE_REQUEST
           };
-        end else if (read_req_paddr_valid && way_search_result.valid && !is_processing) begin
-          // タグがヒットするものが存在して,かつそれがmshrで処理中でないならres_out
+        end else if (fetch_access_fault || (read_req_paddr_valid && way_search_result.valid && !is_processing)) begin
+          // フォルトはヒットと同じ応答ポートで返し、命令データは無効化する。
           cb_port.res_out[i] = '{
               valid: 1,
               id: read_req_prev[i].id,
               id_sub: read_req_prev[i].id_sub,
               generation: read_req_prev[i].generation,
               is_page_fault: 0,
-              is_access_fault: 0,
+              is_access_fault: fetch_access_fault,
               req_policy: read_req_prev[i].req_policy,
               cb_req_type: read_req_prev[i].cb_req_type,
               vaddr_db_aligned: read_req_prev[i].addr_db_aligned,
               paddr_db_aligned: read_req_paddr,
               byte_in_db_idx: read_req_prev[i].byte_in_db_idx,
-              data: ld_data
+              data: fetch_access_fault ? '0 : ld_data
           };
         end else if (read_req_paddr_valid) begin
           // タグがヒットするものが存在するが,それがmshrに存在する(=処理中),

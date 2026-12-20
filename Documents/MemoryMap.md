@@ -36,7 +36,7 @@ Hibachi の物理アドレス空間の割り当て。xv6 (qemu virt) のレイ�
 |---|---|---|
 | RTL シミュレーション | 64 MiB | [sim/MainMemory.sv](../sim/MainMemory.sv) の `MEM_SIZE` (64bit × 8M エントリ) |
 | Linux (DTS) | `0x8000_0000` – `0x83F0_0000` (63 MiB) | 末尾 1 MiB はフレームバッファ |
-| FPGA (KV260) | PS の DDR | [AXI_memory_arbiter_buf.sv](../FPGA/src/AXI_memory_arbiter_buf.sv) が `0x8000_0000` を PS 側の `AXI_BASE_ADDR` (既定 `0x1000_0000`) へずらす |
+| FPGA (KV260) | PS の DDR | [AXI_memory_arbiter_buf.sv](../FPGA_EMU/src/AXI_memory_arbiter_buf.sv) が `0x8000_0000` を PS 側の `AXI_BASE_ADDR` (既定 `0x1000_0000`) へずらす |
 
 ## デバイス別レジスタ
 

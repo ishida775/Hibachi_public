@@ -65,6 +65,24 @@
             reg = <0 0x02000000 0 0x10000>;
             interrupts-extended = <&cpu_intc 3 &cpu_intc 7>;
         };
+        /* [2026-12-19] PLIC (src/PLIC.sv). 割り込み源は16個 (0は無し). Hibachi の PLIC は S-mode の
+           context 1 だけを持つので, context 0 (M-mode) は 0xffffffff にして使わない. */
+        plic: interrupt-controller@c000000 {
+            compatible = "sifive,plic-1.0.0";
+            reg = <0 0x0c000000 0 0x04000000>;
+            #address-cells = <0>;
+            #interrupt-cells = <1>;
+            interrupt-controller;
+            interrupts-extended = <&cpu_intc 0xffffffff>, <&cpu_intc 9>;
+            riscv,ndev = <15>;
+        };
+        /* [2026-12-19] UART経由のキーボード/マウス (FPGA_EMU/src/UartHidDevice.sv). ドライバは hibachi-hid.c.
+           FPGA以外 (ASIC, QEMU) ではIDが合わないのでドライバが使わない. */
+        input@10003000 {
+            compatible = "hibachi,uart-hid";
+            reg = <0 0x10003000 0 0x1000>;
+            interrupts-extended = <&plic 11>;
+        };
         /* clock-frequency を書かないと OpenSBI は分周の設定 (DLAB) をしない.
            uart_device.sv は DLAB を持たず, 0 番地への書き込みは常に送信になるため. */
         uart: serial@10000000 {

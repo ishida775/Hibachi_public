@@ -24,6 +24,7 @@ module Top (
     input logic fb_full,  // 1 でフレームバッファのロード発行とストアのコミットを抑止
 
     output logic active_list_busy,  // Active List に使用中のエントリが 1 件以上あれば 1
+    output logic [639:0] dbg_status,  // [2026-12-20] デバッグ用 (Renamer の dbg_status)
     input logic clock_in,  // CPU クロック
     input logic reset_in  // CPU リセット（High で有効）
 
@@ -839,6 +840,51 @@ module Top (
       .restore(ras_restore)
   );
 
+  // 同じPCを繰り返すループと、コミットが停止した状態を区別する。
+  logic dbg_fence_block;
+  logic [15:0] dbg_commit_cycles;
+  always_ff @(posedge cpu_clock) begin
+    if (cpu_reset) dbg_commit_cycles <= '0;
+    else if (dbg_status[216])  /* AL の先頭でコミット判定が成立 */ dbg_commit_cycles <= dbg_commit_cycles + 1'b1;
+  end
+  assign dbg_status[287:256] = {13'd0, res_to_lsu_from_dcache[0].valid,
+      dbg_fence_block, stall_append_to_al, dbg_commit_cycles};
+
+  // AL が空のままの停止を追う。最後の全体 flush 以降の ICache ポート0を観測。
+  // flush の次サイクルから valid を数える。旧世代の遅延応答も含み得る。
+  logic [31:0] dbg_redirect, dbg_first_req, dbg_last_req, dbg_last_res;
+  logic [15:0] dbg_req_count, dbg_res_count;
+  logic dbg_seen_req;
+  always_ff @(posedge cpu_clock) begin
+    if (cpu_reset || flush_from_renamer.valid) begin
+      dbg_redirect <= cpu_reset ? '0 : 32'(flush_from_renamer.addr);
+      dbg_seen_req <= 0;
+      dbg_first_req <= '0;
+      dbg_last_req <= '0;
+      dbg_last_res <= '0;
+      dbg_req_count <= '0;
+      dbg_res_count <= '0;
+    end else begin
+      if (req_to_icache[0].valid) begin
+        if (!dbg_seen_req) dbg_first_req <= 32'(req_to_icache[0].vaddr_db_aligned);
+        dbg_seen_req <= 1;
+        dbg_last_req <= 32'(req_to_icache[0].vaddr_db_aligned);
+        dbg_req_count <= dbg_req_count + 1'b1;
+      end
+      if (res_from_icache[0].valid) begin
+        dbg_last_res <= 32'(res_from_icache[0].paddr_db_aligned);
+        dbg_res_count <= dbg_res_count + 1'b1;
+      end
+    end
+  end
+  assign dbg_status[543:288] = {
+      8'hF1, 13'd0, mm_icache_port.ready, itlb_port.stall_req_to_itlb,
+      stall_from_st6_to_st5, stall_from_st5_to_st4, stall_from_st4_to_st3,
+      stall_from_st3_to_st2, stall_out_from_pcbypass, stall_out_from_icache,
+      dbg_seen_req, priv_rval,
+      dbg_res_count, dbg_req_count, dbg_last_res, dbg_last_req, dbg_first_req, dbg_redirect,
+      csr_renamer_port.mepc_rdata.as_uint[31:0], csr_renamer_port.mtvec_rdata.as_uint[31:0]};
+
   logic stall_append_to_al_prev;
   logic stall_from_st5_to_st4_prev;
   decoded_op_t decoded_op_prev[NUM_OF_FETCH];
@@ -905,6 +951,7 @@ module Top (
       .mmio_full(mmio_full_in || fb_full),
 
       .active_list_busy,
+      .dbg_status(dbg_status[223:0]),
 
       .generation(generation),
       .invalidate_l1cache(fence_i_exe),
@@ -1106,6 +1153,8 @@ module Top (
 
       .generation(generation),
 
+      .dbg_fence_block,
+      .dbg_lsu(dbg_status[255:224]),
       .stall_append_to_al(stall_append_to_al)
 
   );
@@ -1241,6 +1290,7 @@ module Top (
       .mm_dcache_port(mm_dcache_port),
 
       .stall_req_to_icache(stall_out_from_icache),
+      .dbg_icache(dbg_status[639:544]),
       .stall_req_to_dcache(stall_out_from_dcache),
 
       .invalidate_icache(invalidate_icache),

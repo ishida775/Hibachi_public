@@ -11,12 +11,19 @@ module CoreSystem (
     input HART_DEFS::device_res_t res_from_fb,
     input logic fb_full,
     output logic active_list_busy,
+    // [2026-12-20] デバッグ用 (Renamer の dbg_status). 使わないときはつながなくてよい.
+    output logic [639:0] dbg_status,
     input logic [7:0] rx_data,
     input logic rx_valid,
     output logic rx_ready,
     output logic [7:0] tx_data,
     output logic tx_valid,
-    input logic tx_ready
+    input logic tx_ready,
+    // [2026-12-19] CoreSystemの外のMMIOデバイス (EXTDEV_BASE〜, DN_EXTDEV) と,その割り込み.
+    //   ext_irq[i] は PLIC の割り込み源 11+i につながる. 使わないときは res を '0, irq を 0 にする.
+    output HART_DEFS::device_req_t ext_dev_req,
+    input HART_DEFS::device_res_t ext_dev_res,
+    input logic [3:0] ext_irq
 );
   import HART_DEFS::*;
   import MemoryLayout::*;
@@ -29,17 +36,20 @@ module CoreSystem (
       .mm_icache_port, .mm_dcache_port,
       .req_to_fb, .res_from_fb, .fb_full,
       .active_list_busy,
+      .dbg_status,
       .mmio_req_out(req), .mmio_res_in(res), .mmio_full_in(tx_full),
-      .external_irq_in({5'b0, uart_irq, 10'b0})
+      .external_irq_in({1'b0, ext_irq, uart_irq, 10'b0})
   );
 
   always_comb begin
     uart_req = '0;
     accel_req = '0;
+    ext_dev_req = '0;
     if (req.valid) begin
       case (get_device_name(req.paddr))
         DN_UART: uart_req = req;
         DN_ACCEL: accel_req = req;
+        DN_EXTDEV: ext_dev_req = req;
         default: ;
       endcase
     end
@@ -48,7 +58,7 @@ module CoreSystem (
   // Preserve the response register previously in PLIC. LSU serializes MMIO reads.
   always_ff @(posedge clock) begin
     if (reset) res <= '0;
-    else res <= uart_res.valid ? uart_res : accel_res;
+    else res <= uart_res.valid ? uart_res : accel_res.valid ? accel_res : ext_dev_res;
   end
 
   uart_device uart (

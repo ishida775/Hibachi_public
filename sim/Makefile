@@ -6,7 +6,7 @@ RTL_DIR := $(abspath ../src)
 SIM_DIR := $(CURDIR)
 
 RTL_SRC = $(shell find $(RTL_DIR) -type f -name '*.sv' ! -name 'vivado_*.sv') $(RTL_DIR)/ecdsa_accel.v
-SIM_SRC = $(SIM_DIR)/SimTop.sv $(SIM_DIR)/SimUart.sv $(SIM_DIR)/MainMemory.sv
+SIM_SRC = $(SIM_DIR)/SimTop.sv $(SIM_DIR)/SimUart.sv $(SIM_DIR)/MainMemory.sv $(SIM_DIR)/SimFbAxiMem.sv $(abspath ../FPGA_EMU/src/FbAxiBridge.sv) $(abspath ../FPGA_EMU/src/UartHidDevice.sv)
 SIM_CPP = $(SIM_DIR)/uart_device.cpp $(SIM_DIR)/testbench.cpp
 SRC = $(RTL_SRC) $(SIM_SRC)
 TOPMODULE = SimTop
@@ -60,3 +60,22 @@ wave: compile
 
 clean:
 	rm -rf $(VERILATOR_OBJ_DIR) $(LOG_DIR) waveform.vcd gprof.log profcfunc.log kernel.hex
+
+# KV260: 範囲外の命令フェッチが主記憶に流れず、後続のフェッチが完了すること。
+.PHONY: icache_fault
+icache_fault:
+	verilator --binary --timing -j 4 -I../src -DFPGA_COMPILE -Wno-fatal -Wno-PINMISSING \
+		--top-module ICacheFaultTest --Mdir obj_dir_icache_fault \
+		$(addprefix ../src/,TREE_PLRU_FUNC.sv cache_cb_if.sv itlb_if.sv mm_icache_if.sv \
+			mm_dcache_if.sv ram_1r1w_bram.sv ram_1r1w_lutram.sv CacheCB.sv Cache.sv CacheSubsystem.sv) \
+		ICacheFaultTest.sv
+	./obj_dir_icache_fault/VICacheFaultTest
+
+.PHONY: usb_hid
+usb_hid:
+	mkdir -p obj_dir_usb_hid
+	$(CC) -std=c11 -Wall -Wextra -Werror usb_report_test.c -o obj_dir_usb_hid/report_test
+	./obj_dir_usb_hid/report_test
+	verilator --binary --timing -j 4 -I../src -DFPGA_COMPILE --top-module UsbHidTest \
+		--Mdir obj_dir_usb_hid ../FPGA_EMU/src/UartHidDevice.sv UsbHidTest.sv
+	./obj_dir_usb_hid/VUsbHidTest

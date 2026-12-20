@@ -42,6 +42,7 @@ module CacheSubsystem
 
     // stall
     output logic stall_req_to_icache,
+    output logic [95:0] dbg_icache,
     output logic stall_req_to_dcache,
 
     // icache,dcacheを書き戻ししてinvalidate
@@ -337,6 +338,7 @@ module CacheSubsystem
       .stall_req_to_tlb(itlb_port.stall_req_to_itlb),
       // icacheから出されるstall信号.
       .stall_req_in(stall_req_to_icache),
+      .dbg_cache(dbg_icache),
       // icacheに入力されるstall信号.
       .stall_req_out(stall_req_from_icache),
       .invalidate_all_sig(invalidate_icache),
@@ -397,6 +399,7 @@ module CacheSubsystem
       .stall_req_to_tlb(stall_req_to_dtlb_dummy),
       // dcacheから出されるstall信号.
       .stall_req_in(stall_req_to_dcache),
+      .dbg_cache(),
       // dcacheに入力されるstall信号.
       .stall_req_out(stall_req_from_dcache),
       .invalidate_all_sig(invalidate_dcache),

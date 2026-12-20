@@ -18,16 +18,18 @@ proc checkRequiredFiles { origin_dir} {
  "[file normalize "$origin_dir/src/HART_DEFS.svh"]"\
  "[file normalize "$origin_dir/src/CACHE_PROPS.svh"]"\
  "[file normalize "$origin_dir/src/COMMON_FUNCS.svh"]"\
+ "[file normalize "$origin_dir/src/accel_defs.vh"]"\
+ "[file normalize "$origin_dir/src/pdtable_rom.svh"]"\
  "[file normalize "$origin_dir/src/FP_FUNCS.svh"]"\
  "[file normalize "$origin_dir/src/MemoryLayout.svh"]"\
  "[file normalize "$origin_dir/src/Renamer_PROPS.svh"]"\
  "[file normalize "$origin_dir/src/ALU.sv"]"\
- "[file normalize "$origin_dir/FPGA/src/AXI_memory_arbiter_buf.sv"]"\
+ "[file normalize "$origin_dir/FPGA_EMU/src/AXI_memory_arbiter_buf.sv"]"\
  "[file normalize "$origin_dir/src/ArithmeticUnit.sv"]"\
  "[file normalize "$origin_dir/src/BTB.sv"]"\
  "[file normalize "$origin_dir/src/MicroBTB.sv"]"\
- "[file normalize "$origin_dir/common_modules/AsyncFifo.sv"]"\
- "[file normalize "$origin_dir/FPGA/src/VgaScanout.sv"]"\
+ "[file normalize "$origin_dir/FPGA_EMU/src/FbAxiBridge.sv"]"\
+ "[file normalize "$origin_dir/FPGA_EMU/src/UartHidDevice.sv"]"\
  "[file normalize "$origin_dir/src/BootLoader.sv"]"\
  "[file normalize "$origin_dir/src/CLINT.sv"]"\
  "[file normalize "$origin_dir/src/CSRInit.sv"]"\
@@ -76,17 +78,17 @@ proc checkRequiredFiles { origin_dir} {
  "[file normalize "$origin_dir/src/ram_1r1w_bram.sv"]"\
  "[file normalize "$origin_dir/src/ram_1r1w_lutram.sv"]"\
  "[file normalize "$origin_dir/src/resetn_release_debounce.sv"]"\
- "[file normalize "$origin_dir/FPGA/src/uart_debug.sv"]"\
+ "[file normalize "$origin_dir/FPGA_EMU/src/uart_debug.sv"]"\
  "[file normalize "$origin_dir/src/uart_device.sv"]"\
  "[file normalize "$origin_dir/src/CoreSystem.sv"]"\
  "[file normalize "$origin_dir/src/EcdsaAccelDevice.sv"]"\
  "[file normalize "$origin_dir/src/RAS.sv"]"\
  "[file normalize "$origin_dir/src/modmul.sv"]"\
  "[file normalize "$origin_dir/src/ecdsa_accel.v"]"\
- "[file normalize "$origin_dir/FPGA/src/fpga_top.sv"]"\
- "[file normalize "$origin_dir/FPGA/src/TopWrapper.v"]"\
+ "[file normalize "$origin_dir/FPGA_EMU/src/fpga_top.sv"]"\
+ "[file normalize "$origin_dir/FPGA_EMU/src/TopWrapper.v"]"\
  "[file normalize "$origin_dir/src/pdtable.mem"]"\
- "[file normalize "$origin_dir/FPGA/constraint/kv260.xdc"]"\
+ "[file normalize "$origin_dir/FPGA_EMU/constraint/kv260.xdc"]"\
   ]
   foreach ifile $files {
     if { ![file isfile $ifile] } {
@@ -98,7 +100,10 @@ proc checkRequiredFiles { origin_dir} {
   return $status
 }
 # Set the reference directory for source file relative paths (by default the value is script directory path)
-set origin_dir "."
+# [2026-12-19] リポジトリのルートはこのスクリプトの場所 (FPGA_EMU/scripts) から決める.
+#   どこで実行しても同じで,プロジェクトはいつも <ルート>/vivado/project_1 にできる.
+set origin_dir [file normalize [file join [file dirname [info script]] .. ..]]
+source [file join $origin_dir FPGA_EMU scripts usb_host.tcl]
 
 # Use origin directory path location variable, if specified in the tcl shell
 if { [info exists ::origin_dir_loc] } {
@@ -176,7 +181,7 @@ if { $validate_required } {
 }
 
 # Create project
-create_project ${_xil_proj_name_} ./${_xil_proj_name_} -part xck26-sfvc784-2LV-c
+create_project ${_xil_proj_name_} [file join $origin_dir vivado ${_xil_proj_name_}] -part xck26-sfvc784-2LV-c
 
 # Set the directory path for the new project
 set proj_dir [get_property directory [current_project]]
@@ -223,16 +228,18 @@ set files [list \
  [file normalize "${origin_dir}/src/HART_DEFS.svh"] \
  [file normalize "${origin_dir}/src/CACHE_PROPS.svh"] \
  [file normalize "${origin_dir}/src/COMMON_FUNCS.svh"] \
+ [file normalize "${origin_dir}/src/accel_defs.vh"] \
+ [file normalize "${origin_dir}/src/pdtable_rom.svh"] \
  [file normalize "${origin_dir}/src/FP_FUNCS.svh"] \
  [file normalize "${origin_dir}/src/MemoryLayout.svh"] \
  [file normalize "${origin_dir}/src/Renamer_PROPS.svh"] \
  [file normalize "${origin_dir}/src/ALU.sv"] \
- [file normalize "${origin_dir}/FPGA/src/AXI_memory_arbiter_buf.sv"] \
+ [file normalize "${origin_dir}/FPGA_EMU/src/AXI_memory_arbiter_buf.sv"] \
  [file normalize "${origin_dir}/src/ArithmeticUnit.sv"] \
  [file normalize "${origin_dir}/src/BTB.sv"] \
  [file normalize "${origin_dir}/src/MicroBTB.sv"] \
- [file normalize "${origin_dir}/common_modules/AsyncFifo.sv"] \
- [file normalize "${origin_dir}/FPGA/src/VgaScanout.sv"] \
+ [file normalize "${origin_dir}/FPGA_EMU/src/FbAxiBridge.sv"] \
+ [file normalize "${origin_dir}/FPGA_EMU/src/UartHidDevice.sv"] \
  [file normalize "${origin_dir}/src/BootLoader.sv"] \
  [file normalize "${origin_dir}/src/CLINT.sv"] \
  [file normalize "${origin_dir}/src/CSRInit.sv"] \
@@ -281,15 +288,15 @@ set files [list \
  [file normalize "${origin_dir}/src/ram_1r1w_bram.sv"] \
  [file normalize "${origin_dir}/src/ram_1r1w_lutram.sv"] \
  [file normalize "${origin_dir}/src/resetn_release_debounce.sv"] \
- [file normalize "${origin_dir}/FPGA/src/uart_debug.sv"] \
+ [file normalize "${origin_dir}/FPGA_EMU/src/uart_debug.sv"] \
  [file normalize "${origin_dir}/src/uart_device.sv"] \
  [file normalize "${origin_dir}/src/CoreSystem.sv"] \
  [file normalize "${origin_dir}/src/EcdsaAccelDevice.sv"] \
  [file normalize "${origin_dir}/src/RAS.sv"] \
  [file normalize "${origin_dir}/src/modmul.sv"] \
  [file normalize "${origin_dir}/src/ecdsa_accel.v"] \
- [file normalize "${origin_dir}/FPGA/src/fpga_top.sv"] \
- [file normalize "${origin_dir}/FPGA/src/TopWrapper.v"] \
+ [file normalize "${origin_dir}/FPGA_EMU/src/fpga_top.sv"] \
+ [file normalize "${origin_dir}/FPGA_EMU/src/TopWrapper.v"] \
  [file normalize "${origin_dir}/src/pdtable.mem"] \
 ]
 add_files -norecurse -fileset $obj $files
@@ -320,6 +327,16 @@ set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "Verilog Header" -objects $file_obj
 
+set file "$origin_dir/src/accel_defs.vh"
+set file [file normalize $file]
+set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
+set_property -name "file_type" -value "Verilog Header" -objects $file_obj
+
+set file "$origin_dir/src/pdtable_rom.svh"
+set file [file normalize $file]
+set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
+set_property -name "file_type" -value "Verilog Header" -objects $file_obj
+
 set file "$origin_dir/src/FP_FUNCS.svh"
 set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
@@ -340,7 +357,7 @@ set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
 
-set file "$origin_dir/FPGA/src/AXI_memory_arbiter_buf.sv"
+set file "$origin_dir/FPGA_EMU/src/AXI_memory_arbiter_buf.sv"
 set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
@@ -351,6 +368,21 @@ set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
 
 set file "$origin_dir/src/BTB.sv"
+set file [file normalize $file]
+set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
+set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
+
+set file "$origin_dir/src/MicroBTB.sv"
+set file [file normalize $file]
+set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
+set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
+
+set file "$origin_dir/FPGA_EMU/src/FbAxiBridge.sv"
+set file [file normalize $file]
+set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
+set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
+
+set file "$origin_dir/FPGA_EMU/src/UartHidDevice.sv"
 set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
@@ -595,7 +627,7 @@ set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
 
-set file "$origin_dir/FPGA/src/uart_debug.sv"
+set file "$origin_dir/FPGA_EMU/src/uart_debug.sv"
 set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
@@ -629,9 +661,9 @@ if {[string equal [get_filesets -quiet constrs_1] ""]} {
 set obj [get_filesets constrs_1]
 
 # Add/Import constrs file and set constrs file properties
-set file "[file normalize "$origin_dir/FPGA/constraint/kv260.xdc"]"
+set file "[file normalize "$origin_dir/FPGA_EMU/constraint/kv260.xdc"]"
 set file_added [add_files -norecurse -fileset $obj [list $file]]
-set file "$origin_dir/FPGA/constraint/kv260.xdc"
+set file "$origin_dir/FPGA_EMU/constraint/kv260.xdc"
 set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets constrs_1] [list "*$file"]]
 set_property -name "file_type" -value "XDC" -objects $file_obj
@@ -654,7 +686,7 @@ set_property include_dirs [list [file normalize "$origin_dir/src"]] $obj
 set obj [get_filesets sim_1]
 set_property -name "sim_wrapper_top" -value "1" -objects $obj
 set_property -name "top" -value "TopWrapper" -objects $obj
-set_property -name "top_file" -value "FPGA/src/TopWrapper.v" -objects $obj
+set_property -name "top_file" -value "FPGA_EMU/src/TopWrapper.v" -objects $obj
 set_property -name "top_lib" -value "xil_defaultlib" -objects $obj
 
 
@@ -1070,6 +1102,8 @@ MIO#GPIO0 MIO#GPIO0 MIO#GPIO0 MIO#GPIO0 MIO#GPIO0 MIO#GPIO0 MIO#GPIO0 MIO#GPIO0 
     CONFIG.PSU__GPIO0_MIO__PERIPHERAL__ENABLE {1} \
     CONFIG.PSU__GPIO1_MIO__IO {MIO 26 .. 51} \
     CONFIG.PSU__GPIO1_MIO__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__GPIO_EMIO__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__GPIO_EMIO__PERIPHERAL__IO {64} \
     CONFIG.PSU__I2C0__PERIPHERAL__ENABLE {0} \
     CONFIG.PSU__I2C1__PERIPHERAL__ENABLE {1} \
     CONFIG.PSU__I2C1__PERIPHERAL__IO {MIO 24 .. 25} \
@@ -1171,7 +1205,23 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
     CONFIG.PSU__USE__M_AXI_GP2 {0} \
     CONFIG.PSU__USE__S_AXI_GP2 {1} \
     CONFIG.PSU__USE__S_AXI_GP3 {1} \
+    CONFIG.PSU__USE__S_AXI_GP4 {1} \
+    CONFIG.PSU__SAXIGP4__DATA_WIDTH {64} \
+    CONFIG.PSU__DISPLAYPORT__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__DPAUX__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__DPAUX__PERIPHERAL__IO {MIO 27 .. 30} \
+    CONFIG.PSU__DP__LANE_SEL {Dual Lower} \
+    CONFIG.PSU__DISPLAYPORT__LANE0__ENABLE {1} \
+    CONFIG.PSU__DISPLAYPORT__LANE0__IO {GT Lane1} \
+    CONFIG.PSU__DISPLAYPORT__LANE1__ENABLE {1} \
+    CONFIG.PSU__DISPLAYPORT__LANE1__IO {GT Lane0} \
+    CONFIG.PSU__DP__REF_CLK_SEL {Ref Clk0} \
+    CONFIG.PSU__DP__REF_CLK_FREQ {27} \
+    CONFIG.PSU__CRF_APB__DP_VIDEO_REF_CTRL__SRCSEL {VPLL} \
+    CONFIG.PSU__CRF_APB__DP_AUDIO_REF_CTRL__SRCSEL {RPLL} \
+    CONFIG.PSU__CRF_APB__DP_STC_REF_CTRL__SRCSEL {RPLL} \
   ] $zynq_ultra_ps_e_0
+  hibachi_enable_usb $zynq_ultra_ps_e_0
 
 
   # Create instance: smartconnect_0, and set properties
@@ -1182,6 +1232,12 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   # Create instance: smartconnect_1, and set properties
   set smartconnect_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_1 ]
   set_property CONFIG.NUM_SI {1} $smartconnect_1
+
+
+  # Create instance: smartconnect_2, and set properties
+  # [2026-12-19] フレームバッファ(FbAxiBridge) -> S_AXI_HP2_FPD
+  set smartconnect_2 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_2 ]
+  set_property CONFIG.NUM_SI {1} $smartconnect_2
 
 
   # Create instance: proc_sys_reset_0, and set properties
@@ -1203,6 +1259,8 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   connect_bd_intf_net -intf_net TopWrapper_0_axi_icache_port [get_bd_intf_pins TopWrapper_0/axi_icache_port] [get_bd_intf_pins smartconnect_1/S00_AXI]
   connect_bd_intf_net -intf_net smartconnect_0_M00_AXI [get_bd_intf_pins smartconnect_0/M00_AXI] [get_bd_intf_pins zynq_ultra_ps_e_0/S_AXI_HP0_FPD]
   connect_bd_intf_net -intf_net smartconnect_1_M00_AXI [get_bd_intf_pins smartconnect_1/M00_AXI] [get_bd_intf_pins zynq_ultra_ps_e_0/S_AXI_HP1_FPD]
+  connect_bd_intf_net -intf_net TopWrapper_0_axi_fb_port [get_bd_intf_pins TopWrapper_0/axi_fb_port] [get_bd_intf_pins smartconnect_2/S00_AXI]
+  connect_bd_intf_net -intf_net smartconnect_2_M00_AXI [get_bd_intf_pins smartconnect_2/M00_AXI] [get_bd_intf_pins zynq_ultra_ps_e_0/S_AXI_HP2_FPD]
 
   # Create port connections
   connect_bd_net -net TopWrapper_0_led0  [get_bd_pins TopWrapper_0/led0] \
@@ -1219,7 +1277,14 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   [get_bd_pins TopWrapper_0/cts]
   connect_bd_net -net proc_sys_reset_0_peripheral_aresetn  [get_bd_pins proc_sys_reset_0/peripheral_aresetn] \
   [get_bd_pins smartconnect_1/aresetn] \
-  [get_bd_pins smartconnect_0/aresetn]
+  [get_bd_pins smartconnect_0/aresetn] \
+  [get_bd_pins smartconnect_2/aresetn] \
+  [get_bd_pins TopWrapper_0/pl_resetn]
+  # [2026-12-20] Hibachiの状態と送信文字を PS の GPIO(EMIO) へ.
+  connect_bd_net -net TopWrapper_0_ps_status  [get_bd_pins TopWrapper_0/ps_status] \
+  [get_bd_pins zynq_ultra_ps_e_0/emio_gpio_i]
+  connect_bd_net -net zynq_ultra_ps_e_0_emio_gpio_o  [get_bd_pins zynq_ultra_ps_e_0/emio_gpio_o] \
+  [get_bd_pins TopWrapper_0/ps_ack]
   connect_bd_net -net resetn_in2_0_1  [get_bd_ports btn] \
   [get_bd_pins TopWrapper_0/resetn_in2]
   connect_bd_net -net rxd_0_1  [get_bd_ports rxd] \
@@ -1229,8 +1294,10 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   [get_bd_pins TopWrapper_0/clock_in] \
   [get_bd_pins zynq_ultra_ps_e_0/saxihp1_fpd_aclk] \
   [get_bd_pins zynq_ultra_ps_e_0/saxihp0_fpd_aclk] \
+  [get_bd_pins zynq_ultra_ps_e_0/saxihp2_fpd_aclk] \
   [get_bd_pins smartconnect_0/aclk] \
-  [get_bd_pins smartconnect_1/aclk]
+  [get_bd_pins smartconnect_1/aclk] \
+  [get_bd_pins smartconnect_2/aclk]
   connect_bd_net -net zynq_ultra_ps_e_0_pl_resetn0  [get_bd_pins zynq_ultra_ps_e_0/pl_resetn0] \
   [get_bd_pins proc_sys_reset_0/ext_reset_in]
 
@@ -1243,6 +1310,7 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   assign_bd_address -offset 0x00000000 -range 0x80000000 -target_address_space [get_bd_addr_spaces TopWrapper_0/axi_icache_port] [get_bd_addr_segs zynq_ultra_ps_e_0/SAXIGP3/HP1_DDR_LOW] -force
   assign_bd_address -offset 0xFF000000 -range 0x01000000 -target_address_space [get_bd_addr_spaces TopWrapper_0/axi_icache_port] [get_bd_addr_segs zynq_ultra_ps_e_0/SAXIGP3/HP1_LPS_OCM] -force
   assign_bd_address -offset 0xC0000000 -range 0x20000000 -target_address_space [get_bd_addr_spaces TopWrapper_0/axi_icache_port] [get_bd_addr_segs zynq_ultra_ps_e_0/SAXIGP3/HP1_QSPI] -force
+  assign_bd_address -offset 0x00000000 -range 0x80000000 -target_address_space [get_bd_addr_spaces TopWrapper_0/axi_fb_port] [get_bd_addr_segs zynq_ultra_ps_e_0/SAXIGP4/HP2_DDR_LOW] -force
 
 
   # Restore current instance

@@ -32,16 +32,29 @@ fi
 # [2026-12-15] FPUなし (COMMON_PARAMSのHAS_FPU=0) に合わせて F/D 拡張を使わない.
 ISA=rv64ima_zicsr_zifencei
 mkdir -p "$OUT/root"
-dtc -I dts -O dtb -o "$OUT/platform.dtb" "$here/platform.dts"
+# [2026-12-19] mtime は1サイクルに1進むので, timebase-frequency はCPUのクロック周波数にする.
+#   既定はシミュレーション用の100MHz. KV260 では TIMEBASE=17856964 (COMMON_PARAMS の CLK_HZ) を指定する.
+: "${TIMEBASE:=100000000}"
+sed "s/timebase-frequency = <[0-9]*>;/timebase-frequency = <$TIMEBASE>;/" "$here/platform.dts" > "$OUT/platform.dts"
+grep -q "timebase-frequency = <$TIMEBASE>;" "$OUT/platform.dts" || { echo "timebase-frequency を置き換えられない" >&2; exit 1; }
+dtc -I dts -O dtb -o "$OUT/platform.dtb" "$OUT/platform.dts"
 cat > "$OUT/initramfs.list" <<LIST
 dir /dev 0755 0 0
 nod /dev/console 0600 0 0 c 5 1
 nod /dev/fb0 0600 0 0 c 29 0
 nod /dev/tty0 0600 0 0 c 4 0
 nod /dev/tty1 0600 0 0 c 4 1
+dir /dev/input 0755 0 0
+nod /dev/input/event0 0600 0 0 c 13 64
+nod /dev/input/event1 0600 0 0 c 13 65
 dir /proc 0755 0 0
 file /init $OUT/root/init 0755 0 0
 LIST
+# [2026-12-19] UART経由のキーボード/マウスのドライバ (hibachi-hid.c) をカーネルに組み込む.
+#   ソースツリーの drivers/input/misc にコピーし, Makefile に1行足す (何度実行しても同じ結果になる).
+cp "$here/hibachi-hid.c" "$LINUX_SRC/drivers/input/misc/hibachi-hid.c"
+grep -q "hibachi-hid.o" "$LINUX_SRC/drivers/input/misc/Makefile" ||
+  echo 'obj-y += hibachi-hid.o' >> "$LINUX_SRC/drivers/input/misc/Makefile"
 kernel=(make -C "$LINUX_SRC" O="$OUT/kernel" ARCH=riscv LLVM=1)
 "${kernel[@]}" tinyconfig
 "$LINUX_SRC/scripts/config" --file "$OUT/kernel/.config" \
@@ -51,6 +64,7 @@ kernel=(make -C "$LINUX_SRC" O="$OUT/kernel" ARCH=riscv LLVM=1)
     -e BINFMT_ELF -e BLK_DEV_INITRD -e DEVTMPFS -e DEVTMPFS_MOUNT \
     -d RISCV_PROBE_UNALIGNED_ACCESS -e RISCV_SLOW_UNALIGNED_ACCESS \
     -e FB -e FB_SIMPLE -e FB_DEVICE \
+    -e INPUT -e INPUT_EVDEV -e INPUT_MISC \
     -e PROC_FS -e SYSFS \
     -e VT -e VT_CONSOLE -e FRAMEBUFFER_CONSOLE -e LOGO -e LOGO_LINUX_CLUT224 \
     --set-str INITRAMFS_SOURCE "$OUT/initramfs.list"
@@ -58,7 +72,7 @@ kernel=(make -C "$LINUX_SRC" O="$OUT/kernel" ARCH=riscv LLVM=1)
 grep -q "^CONFIG_RISCV_ISA_C=y" "$OUT/kernel/.config" && { echo "RISCV_ISA_C が有効のまま" >&2; exit 1; }
 grep -q "^CONFIG_FPU=y" "$OUT/kernel/.config" && { echo "FPU が有効のまま" >&2; exit 1; }
 # [2026-12-15] PROC_FSが無いとfbmem_init(fb_init_procfs)が失敗し,/dev/fb0のopenがENXIOになる.
-for c in FB FB_SIMPLE FB_DEVICE PROC_FS SYSFS VT FRAMEBUFFER_CONSOLE LOGO; do
+for c in FB FB_SIMPLE FB_DEVICE PROC_FS SYSFS VT FRAMEBUFFER_CONSOLE LOGO INPUT INPUT_EVDEV INPUT_MISC SIFIVE_PLIC; do
   grep -q "^CONFIG_$c=y" "$OUT/kernel/.config" || { echo "CONFIG_$c が有効になっていない" >&2; exit 1; }
 done
 # [2026-12-15] /init は INIT=gui (既定) なら gui.c (fbconのコンソールの後にGUI画面を描く),

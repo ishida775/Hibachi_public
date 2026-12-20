@@ -79,6 +79,11 @@ module Renamer
 
     input logic mmio_full,
     output logic active_list_busy,
+    // [2026-12-20] デバッグ用 (FPGAでPSから見る). [31:0] 最後にコミットした命令のPC(下位32bit),
+    //   [33:32] そのときの特権レベル, [39:34] 最後のトラップの原因, [40] それが割り込みか,
+    //   [51:41] トラップの回数(下位11bit), [63:52] 0,
+    //   [95:64] 最初のトラップを起こした命令のPC(下位32bit), [159:96] そのときのtval
+    output logic [223:0] dbg_status,  // [191:160] AL先頭PC, [223:192] AL状態
 
     // cacheとやり取りするときに,alをidxとして使ってることが多いので,
     // flushした後に,flush前にcacheにだしたreqに対する返答を受け取っても廃棄できるようにするため.
@@ -2400,6 +2405,56 @@ module Renamer
     end
   end
   assign active_list_busy = num_of_used_al > 0;
+
+  // [2026-12-20] デバッグ用の状態 (dbg_status).
+  logic [31:0] dbg_commit_pc;
+  logic [1:0] dbg_priv;
+  logic [5:0] dbg_trap_cause;
+  logic dbg_trap_intr;
+  logic [10:0] dbg_trap_cnt;
+  logic [31:0] dbg_first_trap_pc;
+  logic [63:0] dbg_first_trap_tval;
+  always_ff @(posedge clock) begin
+    if (reset) begin
+      dbg_first_trap_pc <= '0;
+      dbg_first_trap_tval <= '0;
+      dbg_commit_pc <= '0;
+      dbg_priv <= '0;
+      dbg_trap_cause <= '0;
+      dbg_trap_intr <= 0;
+      dbg_trap_cnt <= '0;
+    end else begin
+      for (int unsigned i = 0; i < NUM_OF_GRADUATE; i++) begin
+        if (commit_type[i] != COMMIT_TYPE_NONE) begin
+          dbg_commit_pc <= 32'(al_meta_heads[i].op_vaddr);
+          dbg_priv <= priv_rval;
+        end
+      end
+      // 1サイクルに複数のトラップは起きないが,念のため番号の小さい方を使う.
+      for (int i = NUM_OF_GRADUATE - 1; i >= 0; i--) begin
+        if (commit_type[i] inside {INTERRUPT_IN_S_MODE, INTERRUPT_IN_M_MODE,
+                                   EXCEPTION_IN_S_MODE, EXCEPTION_IN_M_MODE}) begin
+          dbg_trap_cause <= exception_info[i].cause;
+          dbg_trap_intr <= commit_type[i] inside {INTERRUPT_IN_S_MODE, INTERRUPT_IN_M_MODE};
+          dbg_trap_cnt <= dbg_trap_cnt + 11'd1;
+          if (dbg_trap_cnt == 11'd0) begin
+            dbg_first_trap_pc <= 32'(al_meta_heads[i].op_vaddr);
+            dbg_first_trap_tval <= 64'(exception_info[i].tval);
+          end
+        end
+      end
+    end
+  end
+  // コミット判定と同じバンクを参照する。空のときは以前の命令を表示しない。
+  wire dbg_head_done = al_done[al_rp[AL_BANK_IDX_MSB:AL_BANK_IDX_LSB]]
+                               [al_rp[AL_INBANK_IDX_MSB:AL_INBANK_IDX_LSB]];
+  wire [31:0] dbg_head_pc = noei_al != 0 ? 32'(al_meta_heads[0].op_vaddr) : '0;
+  wire [31:0] dbg_al = {1'b0, mmio_full, dcache_noroom,
+      noei_al != 0 && is_st_opcode(al_meta_heads[0].opcode),
+      noei_al != 0 && is_ld_opcode(al_meta_heads[0].opcode),
+      noei_al != 0 && dbg_head_done, noei_al != 0, commit_type[0] != COMMIT_TYPE_NONE,
+      8'(noei_al), 8'(al_wp), 8'(al_rp)};
+  assign dbg_status = {dbg_al, dbg_head_pc, dbg_first_trap_tval, dbg_first_trap_pc, 12'd0, dbg_trap_cnt, dbg_trap_intr, dbg_trap_cause, dbg_priv, dbg_commit_pc};
 
   // -------------------------------------------------------------------------------------------------------
   // active list, rat

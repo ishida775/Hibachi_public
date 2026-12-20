@@ -7,6 +7,7 @@
 // 1000 0000 -- uart0 
 // 1000 1000 -- virtio disk 
 // 1000 2000 -- ECDSAアクセラレータ (ecdsa_accel, 4KiB). このcpu独自.
+// 1000 3000 -- 外部MMIOデバイス (DN_EXTDEV, 4KiB). FPGAではUartHidDevice. このcpu独自.
 // 8000 0000 -- boot ROMがここにマシンモードで飛ぶ
 //             -カーネルはここでカーネルをロードする
 // unused RAM after 80000000.
@@ -29,16 +30,19 @@ package MemoryLayout;
   localparam longint unsigned ACCEL_BASE = 64'h0000_0000_1000_2000;
   localparam longint unsigned ACCEL_SIZE = 64'h0000_0000_0000_1000;
 
-  // [2026-12-15] ASIC: フレームバッファの領域. DRAMの中にあるが,D$を通さずに外部リンクへ出す(MMIO扱い).
-  // test/linux/platform.dts の framebuffer と合わせること.
+  // [2026-12-19] CoreSystemの外につなぐMMIOデバイス (DN_EXTDEV). 32bit単位でアクセスする.
+  // FPGA(KV260)では FPGA_EMU/src/UartHidDevice.sv (UART経由のキーボード/マウス) がここにある.
+  localparam longint unsigned EXTDEV_BASE = 64'h0000_0000_1000_3000;
+  localparam longint unsigned EXTDEV_SIZE = 64'h0000_0000_0000_1000;
+
+  // [2026-12-15] フレームバッファの領域. DRAMの中にあるが,D$を通さずにreq_to_fbへ出す(MMIO扱い).
+  // ASICは外部リンク経由で外部FPGAへ, FPGA(KV260)はFbAxiBridge経由でPSのDDRへ書く.
+  // [2026-12-19] KV260でもPSのDisplayPortがDDRから直接読んで表示するため,FPGAでもD$を通さないようにした.
+  // test/linux/platform.dts の framebuffer, vitis/src/main.c の FB_PS_ADDR と合わせること.
   localparam longint unsigned FB_BASE = 64'h0000_0000_83f0_0000;
   localparam longint unsigned FB_SIZE = 64'h0000_0000_0010_0000;
 
-`ifdef ASIC_COMPILE
-  localparam int unsigned NUM_OF_PMA = 7;
-`else
-  localparam int unsigned NUM_OF_PMA = 6;
-`endif
+  localparam int unsigned NUM_OF_PMA = 8;
 
   typedef struct packed {
     logic [PADDR_WIDTH-1:0] start_addr;
@@ -79,14 +83,18 @@ package MemoryLayout;
           size: PADDR_WIDTH'(ACCEL_SIZE),
           is_mmio: 1
       },
-`ifdef ASIC_COMPILE
+      // 外部MMIOデバイス
+      '{
+          start_addr: PADDR_WIDTH'(EXTDEV_BASE),
+          size: PADDR_WIDTH'(EXTDEV_SIZE),
+          is_mmio: 1
+      },
       // フレームバッファ (RAMより前に置く. get_pma_idxは最初に一致したものを返す)
       '{
           start_addr: PADDR_WIDTH'(FB_BASE),
           size: PADDR_WIDTH'(FB_SIZE),
           is_mmio: 1
       },
-`endif
       // RAM
       '{
           start_addr: PADDR_WIDTH'(DRAM_BASE),
@@ -181,12 +189,17 @@ package MemoryLayout;
       return DN_ACCEL;
     end
 
-`ifdef ASIC_COMPILE
+    // 外部MMIOデバイス:
+    // start = EXTDEV_BASE (0x1000_3000)
+    // size  = EXTDEV_SIZE (0x0000_1000)
+    else if (EXTDEV_BASE <= 64'(paddr_origin) && 64'(paddr_origin) < EXTDEV_BASE + EXTDEV_SIZE) begin
+      return DN_EXTDEV;
+    end
+
     // フレームバッファ (DRAMの中にあるので,DRAMより先に判定する)
     else if (FB_BASE <= 64'(paddr_origin) && 64'(paddr_origin) < FB_BASE + FB_SIZE) begin
       return DN_FB;
     end
-`endif
 
     // RAM:
     // start = DRAM_BASE (0x8000_0000)

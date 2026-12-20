@@ -618,12 +618,14 @@ package HART_DEFS;
   } pma_type_e;
 
   // mmioで使用するdeviceの名前
-  typedef enum logic [2:0] {
+  // [2026-12-19] DN_EXTDEVを足して9個になったので4bitにした.
+  typedef enum logic [3:0] {
     DN_BOOTLOADER,
     DN_CLINT,
     DN_PLIC,
     DN_UART,
     DN_ACCEL,  // ECDSAアクセラレータ (ecdsa_accel)
+    DN_EXTDEV, // [2026-12-19] CoreSystemの外につなぐMMIOデバイス (FPGA: UartHidDevice). 32bit単位.
     DN_FB,     // [2026-12-15] ASIC: フレームバッファ. D$を通さずに外部リンクへ出す.
     DN_DRAM,
     DN_NONE

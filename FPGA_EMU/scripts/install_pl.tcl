@@ -1,7 +1,8 @@
 # bitstreamをkv260のpl側に書き込む
 
 set script_dir [file normalize [file dirname [info script]]]
-set project_dir [file normalize [file join $script_dir ..]]
+# [2026-12-19] プロジェクトは <ルート>/vivado/project_1 (make_project.tcl が作る場所).
+set project_dir [file normalize [file join $script_dir .. .. vivado]]
 set bitstream [file join $project_dir project_1 project_1.runs impl_1 design_1_wrapper.bit]
 
 if {![file exists $bitstream]} {

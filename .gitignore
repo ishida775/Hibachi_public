@@ -38,3 +38,8 @@ __pycache__/
 *.dcp
 
 tmp
+
+.aws/
+.agents/
+test/hwcheck/*.elf
+test/hwcheck/*.bin

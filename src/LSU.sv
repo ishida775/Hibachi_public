@@ -71,6 +71,8 @@ module LSU
     output cache_req64_t req_to_dcache[NUM_OF_LD_EXE+NUM_OF_ST_EXE],
     input cache_res64_t res_from_dcache[NUM_OF_LD_EXE],
     input logic dcache_noroom,
+    output logic [31:0] dbg_lsu,
+    output logic dbg_fence_block,
 
     // clint
     output device_req_t req_to_clint,
@@ -1085,16 +1087,25 @@ module LSU
 
 
   //　現在のalにおいて,al_idx_leftがal_idx_rightより古いものか 
+  // is_left_older用. 関数内での宣言時初期化に頼らず, 連続代入でモジュール信号として持つ.
+  logic [AL_IDX_WIDTH-1:0] lsu_al_rp;
+  logic [AL_IDX_WIDTH-1:0] lsu_al_wp;
+  assign lsu_al_rp = renamer_port.al_rp;
+  assign lsu_al_wp = renamer_port.al_wp;
+
   function automatic logic is_left_older(logic [AL_IDX_WIDTH-1:0] al_idx_left,
                                          logic [AL_IDX_WIDTH-1:0] al_idx_right);
     // ここでは,ある特定のalのエントリを引数として受け渡しているので,alにはエントリが存在する,
     // つまりrp==wpなら空ではなく満タンとして考える.
-    automatic logic [AL_IDX_WIDTH-1:0] al_rp = renamer_port.al_rp;
-    automatic logic [AL_IDX_WIDTH-1:0] al_wp = renamer_port.al_wp;
-    return (al_rp<=al_idx_left && al_idx_left<al_idx_right && al_idx_right<al_wp) ||
-           (al_wp <= al_rp && al_rp <= al_idx_left && al_idx_left < al_idx_right) ||
-           (al_idx_right < al_wp && al_wp <= al_rp && al_rp<= al_idx_left) ||
-           (al_idx_left < al_idx_right && al_idx_right < al_wp && al_wp<=al_rp);
+    // [2026-12-20] 以前はここで automatic logic al_rp = renamer_port.al_rp; のように
+    // 宣言時初期化でモジュール側の信号を読んでいたが, Vivado合成ではこの初期化が反映されず
+    // (rp=wp=0相当の定数として扱われ), alが一周したときの順序判定が常に偽になっていた.
+    // その結果, st->ldのRAW違反が検出されず実機でのみ誤った値がコミットされていた.
+    // 宣言時初期化を使わず, モジュールレベルの信号(lsu_al_rp/lsu_al_wp)を直接参照する.
+    return (lsu_al_rp<=al_idx_left && al_idx_left<al_idx_right && al_idx_right<lsu_al_wp) ||
+           (lsu_al_wp <= lsu_al_rp && lsu_al_rp <= al_idx_left && al_idx_left < al_idx_right) ||
+           (al_idx_right < lsu_al_wp && lsu_al_wp <= lsu_al_rp && lsu_al_rp<= al_idx_left) ||
+           (al_idx_left < al_idx_right && al_idx_right < lsu_al_wp && lsu_al_wp<=lsu_al_rp);
   endfunction
 
 
@@ -1315,6 +1326,34 @@ module LSU
     if (FENCEQ_SIZE - 32'(noei_fenceq) <= NUM_OF_FETCH) begin
       stall_append_to_al = 1;
     end
+  end
+
+  // UART観測用。AL先頭に対応するキュー状態を探す。未登録は両方とも 0xf。
+  // cache_wait は全バンクで DCache の応答を待つロードの総数。
+  always_comb begin
+    logic [7:0] ld_used, st_used, cache_wait;
+    logic [3:0] head_ld, head_st;
+    ld_used = 0;
+    st_used = 0;
+    cache_wait = 0;
+    head_ld = '1;
+    head_st = '1;
+    for (int b = 0; b < NUM_OF_BANK; b++) begin
+      ld_used += 8'(LDQ_BANK_SIZE - ld_free_counter[b]);
+      st_used += 8'(STQ_BANK_SIZE - st_free_counter[b]);
+      for (int j = 0; j < LDQ_BANK_SIZE; j++) begin
+        if (ldq_state[b][j] inside {LD_DURING_CACHE_REQUEST, LD_DURING_CACHE_REQUEST_AMO})
+          cache_wait++;
+        if (ldq_state[b][j] != LD_NONE && ldq_to_al_idx[b][j] == renamer_port.al_rp)
+          head_ld = ldq_state[b][j];
+      end
+      for (int j = 0; j < STQ_BANK_SIZE; j++)
+        if (stq_state[b][j] != ST_NONE && stq_to_al_idx[b][j] == renamer_port.al_rp)
+          head_st = stq_state[b][j];
+    end
+    dbg_fence_block = (head_ld != 4'hf && ft[renamer_port.al_rp].ld_blocked) ||
+                      (head_st != 4'hf && ft[renamer_port.al_rp].st_blocked);
+    dbg_lsu = {head_st, head_ld, cache_wait, st_used, ld_used};
   end
 
   logic stall_append_to_al_prev;
@@ -1575,7 +1614,7 @@ module LSU
             // dump_op(op_ld_in[i]);
           end else if (get_device_name(
                   target_paddr
-              ) inside {DN_BOOTLOADER, DN_CLINT, DN_PLIC, DN_UART, DN_ACCEL, DN_FB}) begin
+              ) inside {DN_BOOTLOADER, DN_CLINT, DN_PLIC, DN_UART, DN_ACCEL, DN_EXTDEV, DN_FB}) begin
             ldq_op_in_update[i].next_state = LD_BEFORE_MMIO_REQUEST;
             // $display("\n[LOG][LSU.sv] before_mmio_request\n");
             // dump_op(op_ld_in[i]);
@@ -1699,7 +1738,7 @@ module LSU
             ldq_op_in_update[NUM_OF_LD_ISSUE+i].next_state = LD_BEFORE_CACHE_REQUEST;
           end else if (get_device_name(
                   target_paddr
-              ) inside {DN_BOOTLOADER, DN_CLINT, DN_PLIC, DN_UART, DN_ACCEL, DN_FB}) begin
+              ) inside {DN_BOOTLOADER, DN_CLINT, DN_PLIC, DN_UART, DN_ACCEL, DN_EXTDEV, DN_FB}) begin
             // deviceのpaddr
             ldq_op_in_update[NUM_OF_LD_ISSUE+i].next_state = LD_BEFORE_MMIO_REQUEST;
           end else begin
@@ -1862,7 +1901,7 @@ module LSU
             stq_op_in_update[i].next_state = ST_BEFORE_EXE;
           end else if (get_device_name(
                   target_paddr
-              ) inside {DN_BOOTLOADER, DN_CLINT, DN_PLIC, DN_UART, DN_ACCEL, DN_FB}) begin
+              ) inside {DN_BOOTLOADER, DN_CLINT, DN_PLIC, DN_UART, DN_ACCEL, DN_EXTDEV, DN_FB}) begin
             // deviceのpaddr
             stq_op_in_update[i].next_state = ST_BEFORE_MMIO_EXE;
           end else begin
@@ -2679,7 +2718,7 @@ module LSU
             };
           end
           // PLIC と外部 MMIO はデバイスポートを共有する。
-          DN_PLIC, DN_UART, DN_ACCEL: begin
+          DN_PLIC, DN_UART, DN_ACCEL, DN_EXTDEV: begin
             device_req_out_ld = '{
                 valid: 1,
                 id: 32'(unsigned'({mmio_ldq_idx, mmio_bank_idx})),
@@ -3956,7 +3995,7 @@ module LSU
             };
           end
           // ECDSAアクセラレータのレジスタも32bit単位なのでplicと同じく32bitを切り出す.
-          DN_PLIC, DN_ACCEL: begin
+          DN_PLIC, DN_ACCEL, DN_EXTDEV: begin
             device_req_out_st = '{
                 valid: 1,
                 id: 0,  // stはid不要.

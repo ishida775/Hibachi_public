@@ -3,6 +3,9 @@
 `include "CACHE_PROPS.svh"
 
 module fpga_top (
+    input logic [31:0] usb_data,
+    input logic usb_toggle,
+    output logic usb_ack,
     // pmod出力
     output logic rts,
     input  logic cts,
@@ -12,6 +15,12 @@ module fpga_top (
     output logic led0,
     output logic led1,
     output logic led2,
+
+    // [2026-12-20] Hibachiが送信した文字 (PSのローダへ渡して PS UART にも出す).
+    output logic [7:0] dbg_tx_data,
+    output logic dbg_tx_en,
+    // [2026-12-20] CPUの状態 (CoreSystem の dbg_status).
+    output logic [735:0] dbg_status,
 
     // axi_icache_port
     output logic axi_icache_port_awuser,
@@ -106,14 +115,86 @@ module fpga_top (
 
     output logic [3:0] axi_dcache_port_awqos,
     output logic [3:0] axi_dcache_port_arqos,
+
+    // axi_fb_port ([2026-12-19] フレームバッファ用. FbAxiBridge -> S_AXI_HP2_FPD)
+    output logic axi_fb_port_awuser,
+    output logic axi_fb_port_aruser,
+
+    output logic [ 5:0] axi_fb_port_awid,
+    output logic [48:0] axi_fb_port_awaddr,
+    output logic [ 7:0] axi_fb_port_awlen,
+    output logic [ 2:0] axi_fb_port_awsize,
+    output logic [ 1:0] axi_fb_port_awburst,
+    output logic        axi_fb_port_awlock,
+    output logic [ 3:0] axi_fb_port_awcache,
+    output logic [ 2:0] axi_fb_port_awprot,
+    output logic        axi_fb_port_awvalid,
+    input  logic        axi_fb_port_awready,
+
+    output logic [63:0] axi_fb_port_wdata,
+    output logic [ 7:0] axi_fb_port_wstrb,
+    output logic        axi_fb_port_wlast,
+    output logic        axi_fb_port_wvalid,
+    input  logic        axi_fb_port_wready,
+
+    input  logic [5:0] axi_fb_port_bid,
+    input  logic [1:0] axi_fb_port_bresp,
+    input  logic       axi_fb_port_bvalid,
+    output logic       axi_fb_port_bready,
+
+    output logic [ 5:0] axi_fb_port_arid,
+    output logic [48:0] axi_fb_port_araddr,
+    output logic [ 7:0] axi_fb_port_arlen,
+    output logic [ 2:0] axi_fb_port_arsize,
+    output logic [ 1:0] axi_fb_port_arburst,
+    output logic        axi_fb_port_arlock,
+    output logic [ 3:0] axi_fb_port_arcache,
+    output logic [ 2:0] axi_fb_port_arprot,
+    output logic        axi_fb_port_arvalid,
+    input  logic        axi_fb_port_arready,
+
+    input  logic [ 5:0] axi_fb_port_rid,
+    input  logic [63:0] axi_fb_port_rdata,
+    input  logic [ 1:0] axi_fb_port_rresp,
+    input  logic        axi_fb_port_rlast,
+    input  logic        axi_fb_port_rvalid,
+    output logic        axi_fb_port_rready,
+
+    output logic [3:0] axi_fb_port_awqos,
+    output logic [3:0] axi_fb_port_arqos,
     input logic clock_in,
-    reset_in
+    input logic reset_in
 );
   import COMMON_PARAMS::*;
   import HART_DEFS::*;
   import CACHE_PROPS::*;
   wire cpu_clock = clock_in;
   wire cpu_reset = reset_in;
+
+  // ICache の AXI 読み出しは1要求1ビート。AR と R の成立をリセットから数える。
+  logic [15:0] dbg_ar, dbg_r;
+  logic [31:0] dbg_araddr;
+  logic [1:0] dbg_rerr;
+  always_ff @(posedge cpu_clock) begin
+    if (cpu_reset) begin
+      dbg_ar <= 0;
+      dbg_r <= 0;
+      dbg_araddr <= 0;
+      dbg_rerr <= 0;
+    end else begin
+      if (axi_icache_port_arvalid && axi_icache_port_arready) begin
+        dbg_ar <= dbg_ar + 1'b1;
+        dbg_araddr <= axi_icache_port_araddr[31:0];
+      end
+      if (axi_icache_port_rvalid && axi_icache_port_rready) begin
+        dbg_r <= dbg_r + 1'b1;
+        if (axi_icache_port_rresp[1]) dbg_rerr <= axi_icache_port_rresp;
+      end
+    end
+  end
+  assign dbg_status[735:640] = {8'hC2, 18'd0, dbg_rerr, axi_icache_port_rready,
+      axi_icache_port_rvalid, axi_icache_port_arready, axi_icache_port_arvalid,
+      dbg_araddr, dbg_r, dbg_ar};
   localparam int unsigned DEBUG_BUF_SIZE = 8;
   // icache <=> メインメモリ
   mm_icache_if #(
@@ -132,6 +213,13 @@ module fpga_top (
   logic fb_full;
   logic [7:0] rx_data, tx_data;
   logic rx_valid, rx_ready, tx_valid, tx_ready;
+  // [2026-12-19] uart_debug の受信データ. UartHidDevice がキーボード/マウスのパケットを抜き取り,
+  //   残りを rx_* として CoreSystem (uart_device) へ渡す.
+  logic [7:0] uart_rx_data;
+  logic uart_rx_valid;
+  device_req_t ext_dev_req;
+  device_res_t ext_dev_res;
+  logic hid_irq;
   CoreSystem system_i (
       .clock(cpu_clock),
       .reset(cpu_reset),
@@ -141,16 +229,47 @@ module fpga_top (
       .res_from_fb,
       .fb_full,
       .active_list_busy(led1),
+      .dbg_status(dbg_status[639:0]),
       .rx_data,
       .rx_valid,
       .rx_ready,
       .tx_data,
       .tx_valid,
-      .tx_ready
+      .tx_ready,
+      .ext_dev_req,
+      .ext_dev_res,
+      .ext_irq({3'b0, hid_irq})
   );
 
-  assign res_from_fb = '0;
-  assign fb_full = 0;
+  // [2026-12-19] UARTで送られてくるキーボード/マウスのイベントを MMIO (0x1000_3000) と PLIC の割り込み 11 にする.
+  //   uart_debug には ready が無いので,uart_device の FIFO が満杯のときの文字は従来どおり捨てられる.
+  UartHidDevice hid (
+      .usb_data, .usb_toggle, .usb_ack,
+      .clock(cpu_clock),
+      .reset(cpu_reset),
+      .in_data(uart_rx_data),
+      .in_valid(uart_rx_valid),
+      .in_ready(),
+      .out_data(rx_data),
+      .out_valid(rx_valid),
+      .out_ready(rx_ready),
+      .req_in(ext_dev_req),
+      .res_out(ext_dev_res),
+      .irq(hid_irq)
+  );
+
+  // [2026-12-19] フレームバッファへのアクセスはD$を通さずにPSのDDRへ書く. PSのDisplayPortがそこを表示する.
+  axi_req64_t req_from_fb_to_dram;
+  axi_res64_t res_from_dram_to_fb;
+  FbAxiBridge fb_bridge (
+      .clock(cpu_clock),
+      .reset(cpu_reset),
+      .req_in(req_to_fb),
+      .res_out(res_from_fb),
+      .full(fb_full),
+      .req_to_dram(req_from_fb_to_dram),
+      .res_from_dram(res_from_dram_to_fb)
+  );
   assign led0 = 1;
   always_ff @(posedge cpu_clock) begin
     if (cpu_reset) led2 <= 0;
@@ -165,6 +284,8 @@ module fpga_top (
     data_print_en <= !cpu_reset && tx_valid && tx_ready;
     if (tx_valid && tx_ready) data_print <= tx_data;
   end
+  assign dbg_tx_data = data_print;
+  assign dbg_tx_en = data_print_en;
   uart_debug #(
       .BUF_SIZE(DEBUG_BUF_SIZE)
   ) ud (
@@ -176,8 +297,8 @@ module fpga_top (
       .txd(txd),
       .data_in_en(data_print_en),
       .data_in(data_print),
-      .char_from_uart_valid(rx_valid),
-      .char_from_uart(rx_data),
+      .char_from_uart_valid(uart_rx_valid),
+      .char_from_uart(uart_rx_data),
       .stall_out(stall_from_uart_debug)
   );
   mm_req128_t req_from_icache_to_mm[NUM_OF_REQ_FROM_ICACHE_TO_MM];
@@ -325,6 +446,68 @@ module fpga_top (
 
     // DCache -> DRAM
     axi_dcache_port_rready = req_from_dcache_to_dram.rready;
+
+    // ------------------------------------------------------------------------------------------------
+    // フレームバッファ(FbAxiBridge)とdramの接続
+    // ------------------------------------------------------------------------------------------------
+    // Write address channel: FB -> DRAM
+    axi_fb_port_awuser  = req_from_fb_to_dram.awuser;
+    axi_fb_port_awid    = req_from_fb_to_dram.awid;
+    axi_fb_port_awaddr  = req_from_fb_to_dram.awaddr;
+    axi_fb_port_awlen   = req_from_fb_to_dram.awlen;
+    axi_fb_port_awsize  = req_from_fb_to_dram.awsize;
+    axi_fb_port_awburst = req_from_fb_to_dram.awburst;
+    axi_fb_port_awlock  = req_from_fb_to_dram.awlock;
+    axi_fb_port_awcache = req_from_fb_to_dram.awcache;
+    axi_fb_port_awprot  = req_from_fb_to_dram.awprot;
+    axi_fb_port_awqos   = req_from_fb_to_dram.awqos;
+    axi_fb_port_awvalid = req_from_fb_to_dram.awvalid;
+
+    // DRAM -> FB
+    res_from_dram_to_fb.awready = axi_fb_port_awready;
+
+    // Write data channel: FB -> DRAM
+    axi_fb_port_wdata  = req_from_fb_to_dram.wdata;
+    axi_fb_port_wstrb  = req_from_fb_to_dram.wstrb;
+    axi_fb_port_wlast  = req_from_fb_to_dram.wlast;
+    axi_fb_port_wvalid = req_from_fb_to_dram.wvalid;
+
+    // DRAM -> FB
+    res_from_dram_to_fb.wready = axi_fb_port_wready;
+
+    // Write response channel
+    res_from_dram_to_fb.bid    = axi_fb_port_bid;
+    res_from_dram_to_fb.bresp  = axi_fb_port_bresp;
+    res_from_dram_to_fb.bvalid = axi_fb_port_bvalid;
+
+    // FB -> DRAM
+    axi_fb_port_bready = req_from_fb_to_dram.bready;
+
+    // Read address channel: FB -> DRAM
+    axi_fb_port_aruser  = req_from_fb_to_dram.aruser;
+    axi_fb_port_arid    = req_from_fb_to_dram.arid;
+    axi_fb_port_araddr  = req_from_fb_to_dram.araddr;
+    axi_fb_port_arlen   = req_from_fb_to_dram.arlen;
+    axi_fb_port_arsize  = req_from_fb_to_dram.arsize;
+    axi_fb_port_arburst = req_from_fb_to_dram.arburst;
+    axi_fb_port_arlock  = req_from_fb_to_dram.arlock;
+    axi_fb_port_arcache = req_from_fb_to_dram.arcache;
+    axi_fb_port_arprot  = req_from_fb_to_dram.arprot;
+    axi_fb_port_arqos   = req_from_fb_to_dram.arqos;
+    axi_fb_port_arvalid = req_from_fb_to_dram.arvalid;
+
+    // DRAM -> FB
+    res_from_dram_to_fb.arready = axi_fb_port_arready;
+
+    // Read data channel: DRAM -> FB
+    res_from_dram_to_fb.rid    = axi_fb_port_rid;
+    res_from_dram_to_fb.rdata  = axi_fb_port_rdata;
+    res_from_dram_to_fb.rresp  = axi_fb_port_rresp;
+    res_from_dram_to_fb.rlast  = axi_fb_port_rlast;
+    res_from_dram_to_fb.rvalid = axi_fb_port_rvalid;
+
+    // FB -> DRAM
+    axi_fb_port_rready = req_from_fb_to_dram.rready;
   end
   // iacacheとdramとの接続
   AXI_memory_arbiter_buf #(

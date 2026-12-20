@@ -124,6 +124,7 @@ module Cache
 
     // 次のサイクル立ち上がりで,上位レイヤから命令が送られて来ないようにする.
     output logic stall_req_in,
+    output logic [95:0] dbg_cache,
 
     // 次のサイクル立ち上がりで,下位レイヤに命令を送らないようにする.
     // wbb,mshrからのreq_outを抑制する.
@@ -3471,6 +3472,20 @@ module Cache
   // 受け取れるかを見る. 変更前はnoei_aq_next(このサイクルのreq_inとaqからの取り出しを反映)を使っており,
   // req_inからstallへの組合せ経路(icache: req_in -> stall_req_in -> pcgen)になっていた.
   // 変更前と同じだけ受け付けられるよう,判定に使う容量はAQ_SIZE+NUM_OF_REQ_IN(実際の容量はNUM_OF_AQ_BANK*AQ_SIZE)とする.
+  // PS UART 用。各 MSHR の下位2ブロックの状態と待機要求数をまとめる。
+  if (CACHE_CAT == 1 && NUM_OF_MSHR == 2 && NUM_OF_DB_IN_CL == 2) begin : g_dbg_ic
+    for (genvar m = 0; m < 2; m++) begin : g_entry
+      assign dbg_cache[32+32*m+:32] = mshr_info[m].valid ?
+          32'(mshr_info[m].paddr_cl_aligned) : '0;
+      assign dbg_cache[12+10*m+:10] = {mshr_info[m].valid,
+          3'(mshr_info_reqq[m].noei_reqq), mshr_info[m].state_per_db};
+    end
+    assign dbg_cache[11:0] = {from_where, availq_way_noroom, tmb_noroom,
+                             mshr_noroom, cache_state, 4'(noei_aq)};
+  end else begin : g_no_dbg_ic
+    assign dbg_cache = '0;
+  end
+
   localparam int unsigned AQ_STALL_CAPACITY = AQ_SIZE + NUM_OF_REQ_IN;
 `ifdef VERILATOR_COMPILE
   initial begin
