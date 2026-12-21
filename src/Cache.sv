@@ -107,6 +107,8 @@ module Cache
 ) (
     input logic clock,
     input logic reset,
+    input HART_DEFS::cache_test_t cache_test,
+    output logic [31:0] test_rdata,
 
     // L1CacheにとってはCPUとの,L2CacheにとってはL1Cacheとのやりとり.
     // res_outはdw単位に分割して,各dwがNUM_OF_RES_OUT_PER_DWまで送るが,
@@ -369,6 +371,7 @@ module Cache
           .r_data(aq_r_data_bit[aq_bank_idx]),
           .w_en(aq_w_en[aq_bank_idx]),
           .w_ram_idx(aq_w_idx[aq_bank_idx]),
+          .w_mask('1),
           .w_data(aq_w_data_bit[aq_bank_idx])
       );
     end
@@ -436,6 +439,7 @@ module Cache
           .r_data(is_r_data_bit[is_bank_idx]),
           .w_en(is_w_en[is_bank_idx]),
           .w_ram_idx(is_w_idx[is_bank_idx]),
+          .w_mask('1),
           .w_data(is_w_data_bit[is_bank_idx])
       );
     end
@@ -684,6 +688,7 @@ module Cache
           .r_data(tmb_req_r_data_bit[tmb_bank_idx]),
           .w_en(tmb_req_w_en[tmb_bank_idx]),
           .w_ram_idx(tmb_req_w_idx[tmb_bank_idx]),
+          .w_mask('1),
           .w_data(tmb_req_w_data_bit[tmb_bank_idx])
       );
     end
@@ -853,6 +858,7 @@ module Cache
             .r_data(wbb_r_data_bit[wbb_bank_idx]),
             .w_en(wbb_w_en[wbb_bank_idx]),
             .w_ram_idx(wbb_w_idx[wbb_bank_idx]),
+            .w_mask('1),
             .w_data(wbb_w_data_bit[wbb_bank_idx])
         );
       end else begin : g_no_wbb
@@ -919,6 +925,7 @@ module Cache
       .CACHE_CAT(CACHE_CAT),
       .HAS_WRITE_BACK(HAS_WRITE_BACK)
   ) cb (
+      .cache_test, .test_rdata,
       .clock(clock),
       .reset(reset),
       .cb_port(cb_port),
@@ -1765,6 +1772,11 @@ module Cache
   end
 
 
+
+`ifdef VERILATOR_COMPILE
+  // TLBの応答のログ. 使用箇所より前で宣言する(Design Compiler対応).
+  int fp_tlb_res;
+`endif
 
   // -----------------------------------------------------------------------------
   // tlbから帰ってきたデータをtmbに反映させる.
@@ -3189,10 +3201,11 @@ module Cache
   invalidate_buf_update_state_t ib_update_to_during_wb[NUM_OF_CB_READ_REQ];
 
 
-  int unsigned invalidate_set_counter;
-  int unsigned invalidate_set_counter_next;
-  int unsigned invalidate_way_counter;
-  int unsigned invalidate_way_counter_next;
+  // 次に無効化するライン. set_counterは全て終わるとNUM_OF_SETSになるので1ビット多い.
+  logic [SET_IDX_WIDTH:0] invalidate_set_counter;
+  logic [SET_IDX_WIDTH:0] invalidate_set_counter_next;
+  logic [WAY_IDX_WIDTH-1:0] invalidate_way_counter;
+  logic [WAY_IDX_WIDTH-1:0] invalidate_way_counter_next;
 
 
   // 全てのキャッシュの内容を書き戻してinvalidateする.
@@ -3210,7 +3223,9 @@ module Cache
     automatic int unsigned delete_counter = 0;
     automatic logic has_written_back_all = 0;
 
-    automatic logic all_invalidate_entries_registered = 0;
+    // invalidate_bufの空き.
+    automatic logic ib_free_found = 0;
+    automatic logic [MSHR_IDX_WIDTH-1:0] ib_free_idx = 0;
 
     //
     pending = '0;
@@ -3276,11 +3291,10 @@ module Cache
         // invalidate の開始.
         cache_state_next = CS_INVALIDATING;
       end else if(cache_state== CS_INVALIDATING &&
-                invalidate_set_counter_next == NUM_OF_SETS &&
+                32'(invalidate_set_counter) == NUM_OF_SETS &&
                 noei_invalidate_buf == 0 && noei_aq == 0 &&
                 tmb_fully_empty && noei_is == 0 && mshr_empty)begin
         // 終了したのでNORMALに戻して通常の処理を再開する
-        // このとき,invalidate_way_couter は NUM_OF_WAYSになる.(NUM_OF_WAYS-1ではない)
         cache_state_next = CS_NORMAL;
         invalidate_all_done_sig = 1;
       end
@@ -3365,26 +3379,27 @@ module Cache
         end
       end
 
-      // 空きに新しいエントリを追加.
+      // 空きに新しいエントリを1つ追加.
       for (int unsigned i = 0; i < NUM_OF_MSHR; i++) begin
-        // すでに全てののラインについて走査が終わっている,あるいはinvalidate_bufに入っているか.
-
-        all_invalidate_entries_registered = invalidate_set_counter_next == NUM_OF_SETS;
-        if (!invalidate_buf[i].valid && !all_invalidate_entries_registered) begin
-          new_ib_ent = '{
-              valid: 1,
-              ib_idx: MSHR_IDX_WIDTH'(i),
-              set_idx: SET_IDX_WIDTH'(invalidate_set_counter_next),
-              way_idx: WAY_IDX_WIDTH'(invalidate_way_counter_next)
-          };
-          // way_counterとset_counterを更新.
-          if (invalidate_way_counter_next == NUM_OF_WAYS - 1) begin
-            invalidate_set_counter_next = invalidate_set_counter_next + 1;
-            invalidate_way_counter_next = 0;
-          end else begin
-            invalidate_way_counter_next = invalidate_way_counter_next + 1;
-          end
-          break;
+        if (!invalidate_buf[i].valid && !ib_free_found) begin
+          ib_free_found = 1;
+          ib_free_idx   = MSHR_IDX_WIDTH'(i);
+        end
+      end
+      // すでに全てのラインを走査し終わっていれば何もしない.
+      if (ib_free_found && 32'(invalidate_set_counter) != NUM_OF_SETS) begin
+        new_ib_ent = '{
+            valid: 1,
+            ib_idx: ib_free_idx,
+            set_idx: SET_IDX_WIDTH'(invalidate_set_counter),
+            way_idx: invalidate_way_counter
+        };
+        // way_counterとset_counterを更新.
+        if (32'(invalidate_way_counter) == NUM_OF_WAYS - 1) begin
+          invalidate_set_counter_next = invalidate_set_counter + 1'b1;
+          invalidate_way_counter_next = '0;
+        end else begin
+          invalidate_way_counter_next = invalidate_way_counter + 1'b1;
         end
       end
 
@@ -3813,8 +3828,6 @@ module Cache
   int fp_req_out;
   int fp_res_in;
 
-  int fp_tlb_res;
-
   initial begin
     if (CACHE_CAT == 1) begin
       // icache
@@ -4138,7 +4151,8 @@ module Cache
 
 `endif
 
-  // `ifdef VIVADO_COMPILE
+  // `ifdef FPGA_COMPILE
+  // `ifndef VERILATOR_COMPILE
   //   always_ff @(posedge clock) begin
   //     if (reset) begin
   //       data_print_en <= 0;
@@ -4204,6 +4218,7 @@ module Cache
   //       end
   //     end
   //   end
+  // `endif
   // `endif
 
 

@@ -72,10 +72,10 @@ module Predictor
 
   // スロット(グループ内の位置). 同じグループのスロットは衝突しない.
   function automatic logic [BANK_WIDTH-1:0] bank_of(input logic [VADDR_WIDTH-1:0] pc);
-    return BANK_WIDTH'((pc >> 2) & (VADDR_WIDTH'(NUM_OF_FETCH)-VADDR_WIDTH'(1)));
+    return BANK_WIDTH'((pc >> 2) & (VADDR_WIDTH'(NUM_OF_FETCH) - VADDR_WIDTH'(1)));
   endfunction
   function automatic logic [BASE_BITS-1:0] base_index(input logic [VADDR_WIDTH-1:0] pc);
-    return BASE_BITS'(pc >> (2+BANK_BITS));
+    return BASE_BITS'(pc >> (2 + BANK_BITS));
   endfunction
   // 各テーブルが使う履歴の長さ(bit). 最長のテーブルが履歴全体を使い,短い方へ半分ずつにする.
   // [2026-12-07] 履歴のビット数をPRED_GHIST_BITSで変えられるようにした(32bitなら従来通り4,8,16,32).
@@ -85,19 +85,18 @@ module Predictor
   function automatic logic [INDEX_BITS-1:0] table_index(
       input logic [VADDR_WIDTH-1:0] pc, input logic [HISTORY_BITS-1:0] hist, input int t);
     logic [INDEX_BITS-1:0] folded;
-    folded = INDEX_BITS'(pc >> (2+BANK_BITS));
-    for (int h = 0; h < HISTORY_BITS; h++)
-      if (h < hist_len(t)) folded[h % INDEX_BITS] ^= hist[h];
+    folded = INDEX_BITS'(pc >> (2 + BANK_BITS));
+    for (int h = 0; h < HISTORY_BITS; h++) if (h < hist_len(t)) folded[h%INDEX_BITS] ^= hist[h];
     return folded;
   endfunction
   function automatic logic [TAG_WIDTH-1:0] table_tag(
       input logic [VADDR_WIDTH-1:0] pc, input logic [HISTORY_BITS-1:0] hist, input int t);
     logic [TAG_WIDTH-1:0] folded;
-    folded = TAG_WIDTH'((pc >> (2+BANK_BITS+INDEX_BITS)) ^ (pc >> (2+BANK_BITS)));
+    folded = TAG_WIDTH'((pc >> (2 + BANK_BITS + INDEX_BITS)) ^ (pc >> (2 + BANK_BITS)));
     for (int h = 0; h < HISTORY_BITS; h++) begin
       if (h < hist_len(t)) begin
-        folded[h % TAG_WIDTH] ^= hist[h];
-        folded[((h % (TAG_WIDTH-1))+1) % TAG_WIDTH] ^= hist[h];
+        folded[h%TAG_WIDTH] ^= hist[h];
+        folded[((h%(TAG_WIDTH-1))+1)%TAG_WIDTH] ^= hist[h];
       end
     end
     return folded;
@@ -148,13 +147,33 @@ module Predictor
   logic [BANK_WIDTH-1:0] slot_bank_q[NUM_OF_FETCH];
   logic [NUM_OF_FETCH-1:0] query_valid_q;
 
-  ram_1r1w_bram #(.RAM_WIDTH(NUM_OF_FETCH * 2), .RAM_DEPTH(BASE_ENTRIES)) base_ram (
-      .clock(clock), .r_en(initialized), .r_ram_idx(base_ridx), .r_data(base_rdata),
-      .w_en(base_we), .w_ram_idx(base_widx), .w_data(base_wdata));
+  ram_1r1w_bram #(
+      .RAM_WIDTH(NUM_OF_FETCH * 2),
+      .RAM_DEPTH(BASE_ENTRIES)
+  ) base_ram (
+      .clock(clock),
+      .r_en(initialized),
+      .r_ram_idx(base_ridx),
+      .r_data(base_rdata),
+      .w_en(base_we),
+      .w_ram_idx(base_widx),
+      .w_mask('1),
+      .w_data(base_wdata)
+  );
   for (genvar t = 0; t < TABLES; t++) begin : g_table
-    ram_1r1w_bram #(.RAM_WIDTH(NUM_OF_FETCH * $bits(entry_t)), .RAM_DEPTH(TAGGED_ENTRIES)) tagged_ram (
-        .clock(clock), .r_en(initialized), .r_ram_idx(tagged_ridx[t]), .r_data(tagged_rdata[t]),
-        .w_en(tagged_we[t]), .w_ram_idx(tagged_widx[t]), .w_data(tagged_wdata[t]));
+    ram_1r1w_bram #(
+        .RAM_WIDTH(NUM_OF_FETCH * $bits(entry_t)),
+        .RAM_DEPTH(TAGGED_ENTRIES)
+    ) tagged_ram (
+        .clock(clock),
+        .r_en(initialized),
+        .r_ram_idx(tagged_ridx[t]),
+        .r_data(tagged_rdata[t]),
+        .w_en(tagged_we[t]),
+        .w_ram_idx(tagged_widx[t]),
+        .w_mask('1),
+        .w_data(tagged_wdata[t])
+    );
   end
 
   always_comb begin
@@ -196,7 +215,8 @@ module Predictor
           training[s].idx[t] = table_index(feedback[s].op_addr, feedback[s].ghist, t);
           training[s].tag[t] = table_tag(feedback[s].op_addr, feedback[s].ghist, t);
         end
-        if (feedback[s].taken) retired_history_next = ghist_push(retired_history_next, feedback[s].op_addr);
+        if (feedback[s].taken)
+          retired_history_next = ghist_push(retired_history_next, feedback[s].op_addr);
       end
     end
     // 投機的な履歴. full flush > 向き直し の順.
@@ -252,30 +272,32 @@ module Predictor
       for (int t = 0; t < TABLES; t++) begin
         tagged_widx[t] = training_q.idx[t];
         if (tagged_rdata[t][b].valid && tagged_rdata[t][b].tag == training_q.tag[t]) begin
-          provider = t;
-          alternate = prediction;
+          provider   = t;
+          alternate  = prediction;
           prediction = tagged_rdata[t][b].ctr[2];
         end
       end
-      base_we = 1;
+      base_we   = 1;
       base_widx = training_q.base_idx;
-      if (training_q.taken)
-        base_wdata[b] = (base_rdata[b] == 3) ? 2'd3 : base_rdata[b] + 2'd1;
+      if (training_q.taken) base_wdata[b] = (base_rdata[b] == 3) ? 2'd3 : base_rdata[b] + 2'd1;
       else base_wdata[b] = (base_rdata[b] == 0) ? 2'd0 : base_rdata[b] - 2'd1;
 
       for (int t = 0; t < TABLES; t++) begin
         if (t == provider) begin
           tagged_we[t] = 1;
           tagged_wdata[t][b].ctr = train_ctr(tagged_rdata[t][b].ctr, training_q.taken);
-          if (prediction != alternate)
-            tagged_wdata[t][b].useful = prediction == training_q.taken;
+          if (prediction != alternate) tagged_wdata[t][b].useful = prediction == training_q.taken;
         end
         // Allocate one longer-history entry on a training misprediction.
         if (t > provider && prediction != training_q.taken && !allocated &&
             (!tagged_rdata[t][b].valid || !tagged_rdata[t][b].useful)) begin
           tagged_we[t] = 1;
-          tagged_wdata[t][b] = '{valid: 1, tag: training_q.tag[t],
-              ctr: training_q.taken ? 3'd4 : 3'd3, useful: 0};
+          tagged_wdata[t][b] = '{
+              valid: 1,
+              tag: training_q.tag[t],
+              ctr: training_q.taken ? 3'd4 : 3'd3,
+              useful: 0
+          };
           allocated = 1;
         end
       end
@@ -310,7 +332,7 @@ module Predictor
       pending_pc <= '{default: '0};
     end else begin
       if (!initialized) begin
-        if (int'(init_idx) == INIT_ENTRIES-1) initialized <= 1;
+        if (int'(init_idx) == INIT_ENTRIES - 1) initialized <= 1;
         else init_idx <= init_idx + 1'b1;
       end
       history <= history_next;
@@ -321,22 +343,24 @@ module Predictor
       training_q <= train_issue ? train_queue[trainq_rp] : '0;
       begin
         automatic logic [TRAINQ_IDX_WIDTH-1:0] wp = trainq_wp;
-        automatic logic [TRAINQ_IDX_WIDTH:0] num = trainq_num - (TRAINQ_IDX_WIDTH+1)'(train_issue);
+        automatic
+        logic [TRAINQ_IDX_WIDTH:0]
+        num = trainq_num - (TRAINQ_IDX_WIDTH + 1)'(train_issue);
         for (int s = 0; s < NUM_OF_GRADUATE; s++) begin
           if (initialized && training[s].valid && int'(num) < TRAINQ_SIZE) begin
             train_queue[wp] <= training[s];
-            wp = wp + 1'b1;
+            wp  = wp + 1'b1;
             num = num + 1'b1;
           end
         end
-        trainq_wp <= wp;
+        trainq_wp  <= wp;
         trainq_num <= num;
         if (train_issue) trainq_rp <= trainq_rp + 1'b1;
       end
 
       query_tag_q <= query_tag;
       for (int s = 0; s < NUM_OF_FETCH; s++) begin
-        slot_bank_q[s] <= bank_of(pc_in[s].vaddr);
+        slot_bank_q[s]   <= bank_of(pc_in[s].vaddr);
         query_valid_q[s] <= pc_in[s].valid && initialized;
       end
       if (flush_in) begin
@@ -351,9 +375,9 @@ module Predictor
 
 `ifdef VERILATOR_COMPILE
   initial begin
-    assert (NUM_OF_FETCH > 0 && (NUM_OF_FETCH & (NUM_OF_FETCH-1)) == 0);
-    assert (BASE_ENTRIES >= 2 && (BASE_ENTRIES & (BASE_ENTRIES-1)) == 0);
-    assert (TAGGED_ENTRIES >= 2 && (TAGGED_ENTRIES & (TAGGED_ENTRIES-1)) == 0);
+    assert (NUM_OF_FETCH > 0 && (NUM_OF_FETCH & (NUM_OF_FETCH - 1)) == 0);
+    assert (BASE_ENTRIES >= 2 && (BASE_ENTRIES & (BASE_ENTRIES - 1)) == 0);
+    assert (TAGGED_ENTRIES >= 2 && (TAGGED_ENTRIES & (TAGGED_ENTRIES - 1)) == 0);
     assert (TAG_WIDTH >= 2);
   end
 `endif  // VERILATOR_COMPILE

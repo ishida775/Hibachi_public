@@ -83,6 +83,8 @@ module CacheCB
 ) (
     input logic clock,
     input logic reset,
+    input HART_DEFS::cache_test_t cache_test,
+    output logic [31:0] test_rdata,
 
     cache_cb_if.cache_buffer cb_port,
 
@@ -242,6 +244,19 @@ module CacheCB
   logic [DATA_BULK_SIZE*8-1:0] cb_data_w_data[NUM_OF_WAYS][NUM_OF_CB_WRITE_REQ];
   logic [DATA_BULK_SIZE-1:0] cb_data_w_mask[NUM_OF_WAYS][NUM_OF_CB_WRITE_REQ];
 
+  // Port 0 belongs to the host while the core is stopped. Mirror code into
+  // D$ for literal loads. A separate data image can then overwrite D$ only.
+  wire [13:0] host_addr = cache_test.offset;
+  logic [WAY_IDX_WIDTH-1:0] host_way;
+  logic [DB_OFFSET_WIDTH-3:0] host_word;
+  always_ff @(posedge clock) begin
+    if (cache_test.host && cache_test.en && !cache_test.we) begin
+      host_way <= WAY_IDX_WIDTH'(host_addr >> TAG_LSB);
+      host_word <= host_addr[DB_OFFSET_WIDTH-1:2];
+    end
+  end
+  assign test_rdata = cb_data_r_data[host_way][0][host_word*32+:32];
+
   genvar cb_gen_way_idx;
   generate
     for (cb_gen_way_idx = 0; cb_gen_way_idx < NUM_OF_WAYS; cb_gen_way_idx++) begin
@@ -252,7 +267,7 @@ module CacheCB
           .NUM_OF_WRITE_PORT(NUM_OF_CB_WRITE_REQ)
       ) cb_data (
           .clock(clock),
-          .reset(reset),
+          .reset(reset && !cache_test.active),
           .r_en(cb_data_r_en),
           .r_ram_idx(cb_data_r_ram_idx),
           .r_data(cb_data_r_data[cb_gen_way_idx]),
@@ -647,6 +662,19 @@ module CacheCB
 
     end
 
+    if (cache_test.host) begin
+      cb_data_r_en[0] = cache_test.en && !cache_test.we;
+      cb_data_r_ram_idx[0] = host_addr[SET_IDX_MSB:DB_OFFSET_WIDTH];
+      for (int w = 0; w < NUM_OF_WAYS; w++) begin
+        cb_data_w_en[w] = '{default: 0};
+        cb_data_w_en[w][0] = cache_test.en && cache_test.we &&
+            (CACHE_CAT == 1 ? !cache_test.dmem : cache_test.dmem) && (int'(host_addr) >> TAG_LSB) == w;
+        cb_data_w_ram_idx[w][0] = host_addr[SET_IDX_MSB:DB_OFFSET_WIDTH];
+        cb_data_w_data[w][0] = {(DATA_BULK_SIZE/4){cache_test.data}};
+        cb_data_w_mask[w][0] = DATA_BULK_SIZE'(15) << {host_addr[DB_OFFSET_WIDTH-1:2], 2'b00};
+      end
+    end
+
   end
 
 
@@ -717,7 +745,7 @@ module CacheCB
 
       // M-mode / Bare では ITLB を通らない。投機フェッチでも MMIO や未割当領域を
       // MSHR に登録すると AXI のエラー応答で待ち続ける。IFQ に元の ID・世代で返す。
-      fetch_access_fault = CACHE_CAT == 1 && read_req_paddr_valid &&
+      fetch_access_fault = !cache_test.active && CACHE_CAT == 1 && read_req_paddr_valid &&
                            MemoryLayout::get_pma_type(read_req_paddr) != PMA_MEMORY;
 
       // 有効なエントリのうちタグに一致するものが存在するか.
@@ -730,6 +758,10 @@ module CacheCB
         end
       end
 
+
+      if (cache_test.active) begin
+        way_search_result = '{valid: 1, way_idx: WAY_IDX_WIDTH'(read_req_paddr >> TAG_LSB)};
+      end
 
       // mshrで処理中かの判定.
       for (int unsigned j = 0; j < MSHR_SIZE; j++) begin
@@ -775,6 +807,8 @@ module CacheCB
       endcase
 
 
+      if (cache_test.active && !MemoryLayout::test_mem_hit(read_req_paddr, CACHE_CAT == 1))
+        ld_data = '0;
       if (read_req_prev[i].valid) begin
         if (read_req_prev[i].cb_req_type == READ_WRITE_BACK) begin
           // Write-Backの為に読み込んだ場合,res_to_wbb
@@ -865,6 +899,10 @@ module CacheCB
           plru_tree_next[write_req_paddr[SET_IDX_MSB:SET_IDX_LSB]] = plru_util.update_plru_tree(
               plru_tree_next[write_req_paddr[SET_IDX_MSB:SET_IDX_LSB]], WAY_IDX_WIDTH'(way_idx));
         end
+      end
+
+      if (cache_test.active) begin
+        way_search_result = '{valid: 1, way_idx: WAY_IDX_WIDTH'(write_req_paddr >> TAG_LSB)};
       end
 
       // mshrで処理中かの判定.

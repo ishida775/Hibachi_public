@@ -45,12 +45,6 @@ module INTPRF
     output logic stall_out_csr,
     output logic stall_out_div,
 
-    // [2026-12-09] F/D拡張: FSW/FSDのストアデータ(rs2がFPのタグ)はFPRFから読む.
-    // FPRFの読み出しポートを,st/amoのrs2の読み出しと同じタイミング・番号で動かす.
-    output logic st_rs2_r_en[NUM_OF_ST_AMO_ISSUE],
-    output logic [$clog2(NUM_OF_PHYREGS)-1:0] st_rs2_r_idx[NUM_OF_ST_AMO_ISSUE],
-    input logic [XLEN-1:0] st_rs2_fp_val[NUM_OF_ST_AMO_ISSUE],
-
     input logic flush_in,
 
     // [2026-12-07] 分岐マスクの更新通知.
@@ -282,26 +276,9 @@ module INTPRF
 
 
 
-  // [2026-12-09] RAMには整数のレジスタ(タグの下位ビット)だけを持つ.
-  // RAMに渡す読み出し/書き込みの番号.
-  logic [INT_PHYREGS_IDX_WIDTH-1:0] phyreg_r_ram_idx_int[NUM_OF_PHYREG_READ_PORT];
-  logic [INT_PHYREGS_IDX_WIDTH-1:0] phyreg_w_ram_idx_int[NUM_OF_PHYREG_WRITE_PORT];
-  always_comb begin
-    for (int unsigned i = 0; i < NUM_OF_PHYREG_READ_PORT; i++) begin
-      phyreg_r_ram_idx_int[i] = phyreg_r_ram_idx[i][INT_PHYREGS_IDX_WIDTH-1:0];
-    end
-    for (int unsigned i = 0; i < NUM_OF_PHYREG_WRITE_PORT; i++) begin
-      phyreg_w_ram_idx_int[i] = phyreg_w_ram_idx[i][INT_PHYREGS_IDX_WIDTH-1:0];
-    end
-    for (int unsigned i = 0; i < NUM_OF_ST_AMO_ISSUE; i++) begin
-      st_rs2_r_en[i] = phyreg_r_en[ST_AMO_PORT_BASE+i*2+1];
-      st_rs2_r_idx[i] = phyreg_r_ram_idx[ST_AMO_PORT_BASE+i*2+1];
-    end
-  end
-
   LVTRAM #(
       .RAM_WIDTH(XLEN),
-      .RAM_DEPTH(NUM_OF_INT_PHYREGS),
+      .RAM_DEPTH(NUM_OF_PHYREGS),
       .NUM_OF_READ_PORT(NUM_OF_PHYREG_READ_PORT),
       .NUM_OF_WRITE_PORT(NUM_OF_PHYREG_WRITE_PORT),
       // ASIC向けではリセットしない(p0は読み出し側で0にするので,初期値0に依存しない).
@@ -310,10 +287,10 @@ module INTPRF
       .clock(clock),
       .reset(reset),
       .r_en(phyreg_r_en),
-      .r_ram_idx(phyreg_r_ram_idx_int),
+      .r_ram_idx(phyreg_r_ram_idx),
       .r_data(phyreg_r_data),
       .w_en(phyreg_w_en),
-      .w_ram_idx(phyreg_w_ram_idx_int),
+      .w_ram_idx(phyreg_w_ram_idx),
       .w_data(phyreg_w_data)
   );
 
@@ -499,9 +476,7 @@ module INTPRF
           rs2: op_in_st_amo_prev[i].rs2,
           rd: op_in_st_amo_prev[i].rd,
           rs1_val: forward_val(op_in_st_amo_prev[i].rs1_exist, op_in_st_amo_prev[i].rs1, phyreg_r_data[ST_AMO_PORT_BASE+i*2], bypass_ari_now, bypass_ari_prev),
-          // [2026-12-09] rs2がFPのタグ(FSW/FSD)ならFPRFの値を使う.
-          rs2_val: is_fp_tag(op_in_st_amo_prev[i].rs2) ? st_rs2_fp_val[i] :
-                   forward_val(op_in_st_amo_prev[i].rs2_exist, op_in_st_amo_prev[i].rs2, phyreg_r_data[ST_AMO_PORT_BASE+i*2+1], bypass_ari_now, bypass_ari_prev),
+          rs2_val: forward_val(op_in_st_amo_prev[i].rs2_exist, op_in_st_amo_prev[i].rs2, phyreg_r_data[ST_AMO_PORT_BASE+i*2+1], bypass_ari_now, bypass_ari_prev),
           imm: op_in_st_amo_prev[i].imm,
           al_idx: op_in_st_amo_prev[i].al_idx,
           actual_taken: 0,
@@ -580,9 +555,7 @@ module INTPRF
   // -------------------------------------------------
   always_comb begin
     for (int unsigned i = 0; i < NUM_OF_RESULT_FEEDBACKS; i++) begin
-      // [2026-12-09] FPのタグへの結果はFPRFへ書くので,ここでは書かない.
-      if (op_feedback[i].valid && op_feedback[i].rd_exist && op_feedback[i].rd != 0 &&
-          !is_fp_tag(op_feedback[i].rd)) begin
+      if (op_feedback[i].valid && op_feedback[i].rd_exist && op_feedback[i].rd != 0) begin
         phyreg_w_en[i] = 1;
         phyreg_w_ram_idx[i] = op_feedback[i].rd;
         phyreg_w_data[i] = op_feedback[i].rd_val;

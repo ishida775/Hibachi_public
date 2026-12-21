@@ -20,7 +20,6 @@ proc checkRequiredFiles { origin_dir} {
  "[file normalize "$origin_dir/src/COMMON_FUNCS.svh"]"\
  "[file normalize "$origin_dir/src/accel_defs.vh"]"\
  "[file normalize "$origin_dir/src/pdtable_rom.svh"]"\
- "[file normalize "$origin_dir/src/FP_FUNCS.svh"]"\
  "[file normalize "$origin_dir/src/MemoryLayout.svh"]"\
  "[file normalize "$origin_dir/src/Renamer_PROPS.svh"]"\
  "[file normalize "$origin_dir/src/ALU.sv"]"\
@@ -41,10 +40,6 @@ proc checkRequiredFiles { origin_dir} {
  "[file normalize "$origin_dir/src/Decoder.sv"]"\
  "[file normalize "$origin_dir/src/Divider.sv"]"\
  "[file normalize "$origin_dir/src/Multiplier.sv"]"\
- "[file normalize "$origin_dir/src/FPU.sv"]"\
- "[file normalize "$origin_dir/src/FpConvert.sv"]"\
- "[file normalize "$origin_dir/src/FPRF.sv"]"\
- "[file normalize "$origin_dir/src/FpIssueQueue.sv"]"\
  "[file normalize "$origin_dir/src/FreeList.sv"]"\
  "[file normalize "$origin_dir/src/IFQ.sv"]"\
  "[file normalize "$origin_dir/src/INTPRF.sv"]"\
@@ -230,7 +225,6 @@ set files [list \
  [file normalize "${origin_dir}/src/COMMON_FUNCS.svh"] \
  [file normalize "${origin_dir}/src/accel_defs.vh"] \
  [file normalize "${origin_dir}/src/pdtable_rom.svh"] \
- [file normalize "${origin_dir}/src/FP_FUNCS.svh"] \
  [file normalize "${origin_dir}/src/MemoryLayout.svh"] \
  [file normalize "${origin_dir}/src/Renamer_PROPS.svh"] \
  [file normalize "${origin_dir}/src/ALU.sv"] \
@@ -251,10 +245,6 @@ set files [list \
  [file normalize "${origin_dir}/src/Decoder.sv"] \
  [file normalize "${origin_dir}/src/Divider.sv"] \
  [file normalize "${origin_dir}/src/Multiplier.sv"] \
- [file normalize "${origin_dir}/src/FPU.sv"] \
- [file normalize "${origin_dir}/src/FpConvert.sv"] \
- [file normalize "${origin_dir}/src/FPRF.sv"] \
- [file normalize "${origin_dir}/src/FpIssueQueue.sv"] \
  [file normalize "${origin_dir}/src/FreeList.sv"] \
  [file normalize "${origin_dir}/src/IFQ.sv"] \
  [file normalize "${origin_dir}/src/INTPRF.sv"] \
@@ -333,11 +323,6 @@ set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "Verilog Header" -objects $file_obj
 
 set file "$origin_dir/src/pdtable_rom.svh"
-set file [file normalize $file]
-set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
-set_property -name "file_type" -value "Verilog Header" -objects $file_obj
-
-set file "$origin_dir/src/FP_FUNCS.svh"
 set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "Verilog Header" -objects $file_obj
@@ -438,26 +423,6 @@ set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
 
 set file "$origin_dir/src/Multiplier.sv"
-set file [file normalize $file]
-set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
-set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
-
-set file "$origin_dir/src/FPU.sv"
-set file [file normalize $file]
-set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
-set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
-
-set file "$origin_dir/src/FpConvert.sv"
-set file [file normalize $file]
-set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
-set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
-
-set file "$origin_dir/src/FPRF.sv"
-set file [file normalize $file]
-set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
-set_property -name "file_type" -value "SystemVerilog" -objects $file_obj
-
-set file "$origin_dir/src/FpIssueQueue.sv"
 set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "SystemVerilog" -objects $file_obj

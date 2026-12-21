@@ -24,6 +24,8 @@ module CacheSubsystem
 ) (
     input logic clock,
     input logic reset,
+    input HART_DEFS::cache_test_t cache_test,
+    output logic [1:0][31:0] test_rdata,
 
     // instruction cache subsystem用
     input  icache_req_t req_to_icache  [  NUM_OF_REQ_TO_ICACHE],
@@ -327,6 +329,7 @@ module CacheSubsystem
       // [2026-12-12] icacheは上位から書き込まれないので書き戻しの回路(wbb, dirty)を持たない.
       .HAS_WRITE_BACK(0)
   ) icache (
+      .cache_test, .test_rdata(test_rdata[0]),
       .clock(clock),
       .reset(reset),
       .req_in(icache_core_req),
@@ -388,6 +391,7 @@ module CacheSubsystem
       // [2026-12-12] dcacheはLSUでアドレス変換してからpaddrで来るので,キューにsatpを持たない.
       .IS_PIPT(1)
   ) dcache (
+      .cache_test, .test_rdata(test_rdata[1]),
       .clock(clock),
       .reset(reset),
       .req_in(req_to_dcache),

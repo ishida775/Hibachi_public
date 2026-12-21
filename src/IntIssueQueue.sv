@@ -150,6 +150,7 @@ module IntIssueQueue
           .r_data(iiq_data_r_data_bit[iiq_data_bank_idx]),
           .w_en(iiq_data_w_en[iiq_data_bank_idx]),
           .w_ram_idx(iiq_data_w_idx[iiq_data_bank_idx]),
+          .w_mask('1),
           .w_data(iiq_data_w_data_bit[iiq_data_bank_idx])
       );
     end
@@ -289,9 +290,7 @@ module IntIssueQueue
       // 入ってくるもののal_idxは連番なので,bank_idxに被りは無い.
       automatic logic [BANK_IDX_WIDTH-1:0] bank_idx = op_in[i].al_idx[BANK_IDX_WIDTH-1:0];
       // [2026-12-07] このサイクルでkillされる命令は取り込まない.
-      // [2026-12-09] 浮動小数点演算(FP_OPCODE)はFIQで発行するので取り込まない(btの更新だけ行う).
-      if (op_in[i].valid && !br_killed(op_in[i].br_mask, br_update) &&
-          get_opcode_type(op_in[i].opcode) != FP_OPCODE) begin
+      if (op_in[i].valid && !br_killed(op_in[i].br_mask, br_update)) begin
         // iiq_dataへの書き込み.
         iiq_data_w_en[bank_idx] = 1;
         iiq_data_w_idx[bank_idx] = alloc_idx[bank_idx];
@@ -320,7 +319,7 @@ module IntIssueQueue
         };
 
       end
-      // btの更新. [2026-12-09] FIQへ行く命令のrdも,この後の整数命令(FPのストアなど)が待つので立てる.
+      // btの更新.
       if (op_in[i].valid && !br_killed(op_in[i].br_mask, br_update) &&
           op_in[i].rd_exist && op_in[i].rd != 0) begin
         bt_next[op_in[i].rd] = 1;
@@ -561,8 +560,6 @@ module IntIssueQueue
       // [2026-12-07] 発行済みでもこのサイクルにkillされるものは出さない.
       if (op_iiq_meta[bank_idx].valid && !br_killed(op_iiq_meta[bank_idx].br_mask, br_update)) begin
         op = '{
-        rs3_exist: 0,  // [2026-12-09] IIQの命令はrs3を使わない.
-        rs3: 0,
             valid: 1,
             opcode: iiq_data_r_data_strc[bank_idx].opcode,
             op_addr: iiq_data_r_data_strc[bank_idx].op_addr,

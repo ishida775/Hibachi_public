@@ -15,7 +15,7 @@ package Renamer_PROPS;
     logic [VADDR_WIDTH-1:0] op_vaddr;  // この命令のアドレス.
     opcode_t opcode;
     logic has_rd;  // この命令がrdを持っているか
-    logic [LOGREG_IDX_WIDTH-1:0] logical_rd;  // [2026-12-09] {is_fp, 番号}.
+    logic [LOGREG_IDX_WIDTH-1:0] logical_rd;
     logic [$clog2(NUM_OF_PHYREGS)-1:0] physical_rd;
     // この命令の発行以前に,この命令の用いてる論理レジスタに対応していた物理レジスタ.
     logic [$clog2(NUM_OF_PHYREGS)-1:0] previous_physical_rd;
@@ -247,9 +247,7 @@ package Renamer_PROPS;
     // 割り込み・例外の委譲、許可、発生条件、分岐先
     MEDELEG, MIDELEG, MIE, SIE, MIP, SIP, STIMECMP, MTVEC, STVEC,
     // 直後のMRET/SRETが更新後の復帰先を使うようにする
-    MEPC, SEPC,
-    // [2026-12-09] 丸めモード(後続の浮動小数点命令が実行時にfrmを読むため)
-    FRM, FCSR});
+    MEPC, SEPC});
   endfunction
 
 
@@ -278,7 +276,7 @@ package Renamer_PROPS;
 
   function automatic exception_info_t check_exception(
       input al_meta_t al_meta, input al_result_t al_result, input privilege_level_e priv_rval,
-      input logic [2:0] frm_rdata, input csr_reg_u mstatus_rdata, input csr_reg_u mcounteren_rdata,
+      input csr_reg_u mstatus_rdata, input csr_reg_u mcounteren_rdata,
       input csr_reg_u scounteren_rdata, input csr_reg_u pmpcfg_rdata[NUM_OF_PMPCFG],
       input csr_reg_u pmpaddr_rdata[NUM_OF_PMPCFG*8]);
 
@@ -576,31 +574,6 @@ package Renamer_PROPS;
       end
     end
 
-
-    // [2026-12-09] F/D拡張.
-    // mstatus.FSがOffなら,浮動小数点命令(LOAD-FP,STORE-FP,FMA系,OP-FP)と浮動小数点のCSRへのアクセスは不正命令.
-    // 丸めモードがDYNで,frmが不正な値(5,6,7)の場合も不正命令(frmの書き込みはflushするので,実行時と同じ値).
-    if (HAS_FPU) begin
-      // 浮動小数点命令か.
-      logic is_fp_instr;
-      // 丸めモードを使う浮動小数点命令か.
-      logic uses_rm;
-      is_fp_instr = al_meta.opcode != ILLEGAL_INSTR &&
-          al_meta.raw_op[6:0] inside {7'b0000111, 7'b0100111, 7'b1000011, 7'b1000111, 7'b1001011,
-                                      7'b1001111, 7'b1010011};
-      uses_rm = al_meta.raw_op[6:0] inside {7'b1000011, 7'b1000111, 7'b1001011, 7'b1001111} ||
-          (al_meta.raw_op[6:0] == 7'b1010011 &&
-           al_meta.raw_op[31:27] inside {5'b00000, 5'b00001, 5'b00010, 5'b00011, 5'b01011, 5'b01000,
-                                         5'b11000, 5'b11010});
-      if ((is_fp_instr || (is_csr_opcode(al_meta.opcode) &&
-                           csr_name_e'(al_meta.raw_op[31:20]) inside {FFLAGS, FRM, FCSR})) &&
-          mstatus_rdata.as_mstatus.FS == 2'b00) begin
-        exception_result = '{valid: 1, cause: 2, tval: {32'b0, al_meta.raw_op}};
-      end
-      if (is_fp_instr && uses_rm && al_meta.raw_op[14:12] == 3'b111 && frm_rdata inside {3'd5, 3'd6, 3'd7}) begin
-        exception_result = '{valid: 1, cause: 2, tval: {32'b0, al_meta.raw_op}};
-      end
-    end
 
     // csrへアクセス可能なのは,現在の特権レベルがcsr[9:8]以上であるとき.そうでなければillegal instrに.
     if (is_csr_opcode(al_meta.opcode) && al_meta.raw_op[29:28] > priv_rval) begin

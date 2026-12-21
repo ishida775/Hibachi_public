@@ -1,5 +1,6 @@
 `timescale 1ns / 1ps
 `include "HART_DEFS.svh"
+`include "MemoryLayout.svh"
 `include "COMMON_PARAMS.svh"
 
 module pcgen
@@ -8,6 +9,7 @@ module pcgen
 (
     input logic clock,
     input logic reset,
+    input logic test_active,
 
     output program_counter_t pc_out[NUM_OF_FETCH],
 
@@ -141,7 +143,7 @@ module pcgen
       pc_out_debug <= '{default: 0};
 
       // vaddr及びfetch_id
-      first_instr_vaddr <= 39'h8000_0000;
+      first_instr_vaddr <= test_active ? MemoryLayout::TEST_RESET_PC : 39'h8000_0000;
       fetch_id <= 0;
     end else begin
       pc_out <= pc_out_next;

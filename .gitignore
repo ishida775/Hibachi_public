@@ -44,3 +44,5 @@ tmp
 .agents/
 test/hwcheck/*.elf
 test/hwcheck/*.bin
+
+asic_tapeout

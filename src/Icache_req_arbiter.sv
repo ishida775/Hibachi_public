@@ -16,6 +16,7 @@ module Icache_req_arbiter
 ) (
     input logic clock,
     input logic reset,
+    input logic test_active,
     input program_counter_t pc_in_cur[NUM_OF_FETCH],
 
     // icacheへのreqとbootloaderへのreqを分別する.
@@ -158,7 +159,7 @@ module Icache_req_arbiter
     req_to_bootloader = '{default: 0};
 
     // bootloaderのコードかの判定
-    if (priv_rval == M_MODE && get_device_name(to_paddr(64'(pc_in[0].vaddr))) == DN_BOOTLOADER) begin
+    if (!test_active && priv_rval == M_MODE && get_device_name(to_paddr(64'(pc_in[0].vaddr))) == DN_BOOTLOADER) begin
       is_bootloader = 1;
     end else begin
       is_bootloader = 0;
@@ -178,7 +179,7 @@ module Icache_req_arbiter
       end
 
       if (valid_exist_in_dw) begin
-        if (priv_rval == M_MODE && get_device_name(
+        if (!test_active && priv_rval == M_MODE && get_device_name(
                 to_paddr(64'(pc_in[0].vaddr))
             ) == DN_BOOTLOADER) begin
           // ブートローダー

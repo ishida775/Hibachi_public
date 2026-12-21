@@ -8,6 +8,8 @@
 `include "MemoryLayout.svh"
 
 module Top (
+    input HART_DEFS::cache_test_t cache_test,
+    output logic [1:0][31:0] test_rdata,
     // 主記憶アクセス。各キャッシュが要求を送り、主記憶側から応答を受け取る。
     mm_icache_if.client mm_icache_port,  // 命令キャッシュ用
     mm_dcache_if.client mm_dcache_port,  // データキャッシュ用
@@ -111,12 +113,9 @@ module Top (
   vuop_result_t result_op_mmio;
   vuop_result_t result_op_csr[NUM_OF_CSR_EXE];
   vuop_result_t result_op[NUM_OF_RESULT_FEEDBACKS];
-  // [2026-12-09] FPUの結果.
-  vuop_result_t result_op_fpu[NUM_OF_FPU_EXE > 0 ? NUM_OF_FPU_EXE : 1];
-  // [2026-12-12] 結果のポートを共有するとき(SHARE_MISC_RESULT_PORT),CSR/FPUの結果を通せるか.
-  // DIV > CSR > FPU の優先順位. 通せないユニットは結果を保持して待つ.
+  // [2026-12-12] 結果のポートを共有するとき(SHARE_MISC_RESULT_PORT),CSRの結果を通せるか.
+  // DIV > CSR の優先順位. 通せなければCSRは結果を保持して待つ.
   logic misc_ready_csr;
-  logic misc_ready_fpu;
 
   // Decoder -> decoded_op -> Renamer -> (Renamer_LSU_if.new_instr) -> LSU -> Top.result_op(_ld) -> Top.result_op -> (Renamer) -> flush → IFQ/Decoder …
   // のループを断ち切るために,result_op2 <= result_op をalways_ffで更新する.
@@ -128,7 +127,9 @@ module Top (
   feedback_rd_t ld_early_wakeup[NUM_OF_LD_EXE];
 
 
-  // Renamerからのflush. 詳細はflushの節を参照.
+  // flush命令の発生元. 詳細はflushの節を参照. 使用箇所より前で宣言する(Design Compiler対応).
+  addr_with_valid_t flush_from_ifq;
+  addr_with_valid_t flush_from_decoder;
   addr_with_valid_t flush_from_renamer;
 
   logic flush_prev;
@@ -214,7 +215,7 @@ module Top (
     plic_req = '0;
     mmio_req_out = '0;
     if (device_req.valid) begin
-      if (MemoryLayout::get_device_name(device_req.paddr) == DN_PLIC) plic_req = device_req;
+      if (!cache_test.active && MemoryLayout::get_device_name(device_req.paddr) == DN_PLIC) plic_req = device_req;
       else mmio_req_out = device_req;
     end
     device_res = plic_res.valid ? plic_res : mmio_res_in;
@@ -321,10 +322,6 @@ module Top (
   logic stall_from_st4_to_st3;
   logic stall_from_st5_to_st4;
   logic stall_from_st6_to_st5;
-  // [2026-12-09] IIQとFIQそれぞれのstall. どちらかが止まればrenameを止める.
-  logic stall_from_iiq;
-  logic stall_from_fiq;
-  assign stall_from_st6_to_st5 = stall_from_iiq || stall_from_fiq;
   // stage8でari,ldst,csrのunitに分かれるが,ari,csrは詰まることが無いのでstallしなくていい.
   logic stall_from_st7_to_st6_ldst;
   logic stall_from_st7_to_st6_csr;
@@ -582,10 +579,8 @@ module Top (
   // ----------------------------------------------------------------------
   // flush
   // ----------------------------------------------------------------------
-  // flush命令の発生元.
-  addr_with_valid_t flush_from_ifq;
-  addr_with_valid_t flush_from_decoder;
-  // flush_from_renamerは使用箇所より前で宣言している(Design Compiler対応).
+  // flush命令の発生元(flush_from_ifq, flush_from_decoder, flush_from_renamer)は,
+  // 使用箇所より前で宣言している(Design Compiler対応).
 
   // [2026-12-07] 分岐マスク方式.
   // 実行段で判明した分岐予測ミスによるフロントエンドの再開(バックエンドはbr_updateで部分的に消す).
@@ -694,6 +689,7 @@ module Top (
   ubtb_update_t ubtb_update;
 
   pcgen pcgen (
+      .test_active(cache_test.active),
       .clock(cpu_clock),
       .reset(cpu_reset),
       .pc_out(pc_from_st1_to_st2),
@@ -726,6 +722,7 @@ module Top (
   Icache_req_arbiter #(
       .cache_req_t(icache_req_t)
   ) irb (
+      .test_active(cache_test.active),
       .clock(cpu_clock),
       .reset(cpu_reset),
       .pc_in_cur(pc_from_st1_to_st2),
@@ -978,7 +975,7 @@ module Top (
       .al_rp(al_rp),
       .flush_in(flush_to_st6),
       .br_update(br_update),
-      .stall_out(stall_from_iiq),
+      .stall_out(stall_from_st6_to_st5),
       .stall_in_from_ldst(stall_from_st7_to_st6_ldst),
       .stall_in_from_csr(stall_from_st7_to_st6_csr),
       .stall_in_from_div(stall_from_st7_to_st6_div)
@@ -988,72 +985,6 @@ module Top (
       .generation(generation)
 `endif
   );
-
-  // [2026-12-09] 浮動小数点演算のissue queue, レジスタファイル, 演算器.
-  // FIQから発行された命令.
-  vuop_front_t fiq_issued_op;
-  // FPRFで値を読んだ命令(FPUへ).
-  fp_uop_t fpu_in_op;
-  // FPUが命令を受け取れない.
-  logic fpu_stall;
-  // [2026-12-12] FPRFがオペランドを読んでいる途中.
-  logic fprf_busy;
-  // 動的丸めモード(CSRのfrm).
-  logic [2:0] frm;
-  // FSW/FSDのストアデータの読み出し(INTPRF <=> FPRF).
-  logic st_rs2_r_en[NUM_OF_ST_AMO_ISSUE];
-  logic [$clog2(NUM_OF_PHYREGS)-1:0] st_rs2_r_idx[NUM_OF_ST_AMO_ISSUE];
-  logic [XLEN-1:0] st_rs2_fp_val[NUM_OF_ST_AMO_ISSUE];
-
-  generate
-    if (HAS_FPU) begin : gen_fpu
-      FpIssueQueue fpissuequeue (
-          .clock(cpu_clock),
-          .reset(cpu_reset),
-          .flush_in(flush_to_st6),
-          .br_update(br_update),
-          .op_in(renamed_op),
-          .feedback(result_feedback_rd),
-          .ld_early_wakeup(ld_early_wakeup),
-          .fpu_stall_in(fpu_stall || fprf_busy),
-          .op_out(fiq_issued_op),
-          .stall_out(stall_from_fiq)
-      );
-
-      FPRF fprf (
-          .clock(cpu_clock),
-          .reset(cpu_reset),
-          .flush_in(flush_to_st7),
-          .br_update(br_update),
-          .frm_in(frm),
-          .op_in(fiq_issued_op),
-          .op_out(fpu_in_op),
-          .st_rs2_r_en(st_rs2_r_en),
-          .st_rs2_r_idx(st_rs2_r_idx),
-          .st_rs2_fp_val(st_rs2_fp_val),
-          .busy_out(fprf_busy),
-          .op_feedback(result_op2)
-      );
-
-      FPU fpu (
-          .clock(cpu_clock),
-          .reset(cpu_reset),
-          .flush_in(flush_to_st8),
-          .br_update(br_update),
-          .op_in(fpu_in_op),
-          .op_out(result_op_fpu[0]),
-          .stall_out(fpu_stall),
-          .out_ready(misc_ready_fpu)
-      );
-    end else begin : gen_no_fpu
-      assign stall_from_fiq = 0;
-      assign fiq_issued_op = '0;
-      assign fpu_in_op = '0;
-      assign fpu_stall = 0;
-      assign fprf_busy = 0;
-      assign st_rs2_fp_val = '{default: '0};
-    end
-  endgenerate
 
   // --------------------------------------------------------------------------
   // Stage7
@@ -1074,9 +1005,6 @@ module Top (
       .op_feedback(result_op2),
       .bypass_ari_now(result_op_ari),
       .bypass_ari_prev(result_op2[0:NUM_OF_ARI_EXE-1]),
-      .st_rs2_r_en(st_rs2_r_en),
-      .st_rs2_r_idx(st_rs2_r_idx),
-      .st_rs2_fp_val(st_rs2_fp_val),
       .stall_in_from_ldst(stall_from_st8_to_st7_ldst),
       .stall_in_from_csr(stall_from_st8_to_st7_csr),
       .stall_in_from_div(stall_from_st8_to_st7_div),
@@ -1099,11 +1027,11 @@ module Top (
       .op_out_div(result_op_div),
       .flush_in(flush_to_st8),
       .br_update(br_update),
-      .frm_in(frm),
       .stall_out_div(stall_from_st8_to_st7_div)
   );
 
   LSU lsu (
+      .test_active(cache_test.active),
       .clock(cpu_clock),
       .reset(cpu_reset),
       .op_ld_in(op_rs_ready_ld),
@@ -1179,7 +1107,6 @@ module Top (
   always_comb begin
     result_op = '{default: 0};
     misc_ready_csr = 1;
-    misc_ready_fpu = 1;
     for (int unsigned i = 0; i < NUM_OF_ARI_EXE; i++) begin
       result_op[i] = result_op_ari[i];
     end
@@ -1193,25 +1120,14 @@ module Top (
       result_op[FB_ST_BASE+i] = result_op_st[i];
     end
     if (SHARE_MISC_RESULT_PORT) begin
-      // [2026-12-12] DIV, CSR, FPU で1本を共有する. DIVが最優先(DIVは待たない).
+      // [2026-12-12] DIV, CSR で1本を共有する. DIVが最優先(DIVは待たない).
       misc_ready_csr = !result_op_div[0].valid;
-      misc_ready_fpu = !result_op_div[0].valid && !result_op_csr[0].valid;
-      if (!result_op_div[0].valid) begin
-        if (result_op_csr[0].valid) begin
-          result_op[FB_DIV_BASE] = result_op_csr[0];
-        end else begin
-          for (int unsigned i = 0; i < NUM_OF_FPU_EXE; i++) begin
-            if (result_op_fpu[i].valid) result_op[FB_DIV_BASE] = result_op_fpu[i];
-          end
-        end
+      if (!result_op_div[0].valid && result_op_csr[0].valid) begin
+        result_op[FB_DIV_BASE] = result_op_csr[0];
       end
     end else begin
       for (int unsigned i = 0; i < NUM_OF_CSR_EXE; i++) begin
         result_op[FB_CSR_BASE+i] = result_op_csr[i];
-      end
-      // [2026-12-09] FPUの結果は最後.
-      for (int unsigned i = 0; i < NUM_OF_FPU_EXE; i++) begin
-        result_op[FB_FPU_BASE+i] = result_op_fpu[i];
       end
     end
   end
@@ -1279,6 +1195,7 @@ module Top (
       .icache_req_t(icache_req_t),
       .icache_res_t(icache_res_t)
   ) cachesubsystem (
+      .cache_test, .test_rdata,
       .clock(cpu_clock),
       .reset(cpu_reset),
 
@@ -1312,6 +1229,7 @@ module Top (
   // CSRレジスタ
   // --------------------------------------------------------------------------
   CSRRF csrrf (
+      .test_active(cache_test.active),
       .clock(cpu_clock),
       .reset(cpu_reset),
       .renamer_port(csr_renamer_port),
@@ -1320,8 +1238,7 @@ module Top (
       .plic_port(csr_plic_port),
       .clint_port(csr_clint_port),
       .mcycle(mcycle),
-      .minstret(minstret),
-      .frm_out(frm)
+      .minstret(minstret)
   );
 
   // -------------------------------------------------------------------------

@@ -31,6 +31,7 @@ module ICacheFaultTest;
   assign dm.res = '{default:'0};
   assign dr = '{default:'0};
   CacheSubsystem #(.icache_req_t(icache_req_t), .icache_res_t(icache_res_t)) dut (
+      .cache_test('0), .test_rdata(),
       .clock, .reset, .itlb_port(tlb), .mm_icache_port(im), .mm_dcache_port(dm),
       .req_to_icache(req), .res_from_icache(res), .req_to_dcache(dr),
       .stall_req_to_icache(stall), .invalidate_icache(1'b0), .invalidate_dcache(1'b0),

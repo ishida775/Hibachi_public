@@ -22,9 +22,7 @@ module ArithmeticUnit
 
     input logic flush_in,
     // [2026-12-07] 分岐マスクの更新通知.
-    input br_update_t br_update,
-    // [2026-12-09] 動的丸めモード(FpConvertでrm=DYNのときに使う).
-    input logic [2:0] frm_in
+    input br_update_t br_update
 );
 
   genvar balu_idx;
@@ -62,43 +60,14 @@ module ArithmeticUnit
       logic stall_divider;
       // 乗算器のstall.
       logic stall_multiplier;
-      // [2026-12-09] 入ってきた命令が整数->浮動小数点の変換か.
-      logic is_cvt_in;
-      // 変換器へ渡す命令(変換のとき以外は無効).
-      vuop_back_t op_in_fpconvert;
-      // 変換器の結果.
-      vuop_result_t op_out_fpconvert;
-      // 変換器のstall.
-      logic stall_fpconvert;
 
       always_comb begin
         is_mul_in = op_in_div[dalu_idx].opcode inside {MUL, MULH, MULHSU, MULHU, MULW};
-        is_cvt_in = HAS_FPU && op_in_div[dalu_idx].opcode inside {FCVT_S_W, FCVT_S_WU, FCVT_S_L, FCVT_S_LU,
-            FMV_W_X, FCVT_D_W, FCVT_D_WU, FCVT_D_L, FCVT_D_LU, FMV_D_X};
         op_in_divider = op_in_div[dalu_idx];
-        op_in_divider.valid = op_in_div[dalu_idx].valid && !is_mul_in && !is_cvt_in;
+        op_in_divider.valid = op_in_div[dalu_idx].valid && !is_mul_in;
         op_in_multiplier = op_in_div[dalu_idx];
         op_in_multiplier.valid = op_in_div[dalu_idx].valid && is_mul_in;
-        op_in_fpconvert = op_in_div[dalu_idx];
-        op_in_fpconvert.valid = op_in_div[dalu_idx].valid && is_cvt_in;
-        op_out_div[dalu_idx] = op_out_multiplier.valid ? op_out_multiplier :
-                               op_out_fpconvert.valid ? op_out_fpconvert : op_out_divider;
-      end
-
-      if (HAS_FPU) begin : gen_fpconvert
-        FpConvert fpconvert (
-            .clock(clock),
-            .reset(reset),
-            .flush_in(flush_in),
-            .br_update(br_update),
-            .frm_in(frm_in),
-            .op_in(op_in_fpconvert),
-            .op_out(op_out_fpconvert),
-            .stall_out(stall_fpconvert)
-        );
-      end else begin : gen_no_fpconvert
-        assign op_out_fpconvert = '0;
-        assign stall_fpconvert = 0;
+        op_out_div[dalu_idx] = op_out_multiplier.valid ? op_out_multiplier : op_out_divider;
       end
 
       Divider divider (
@@ -121,7 +90,7 @@ module ArithmeticUnit
           .stall_out(stall_multiplier)
       );
 
-      assign stall_out_div = stall_divider || stall_multiplier || stall_fpconvert;
+      assign stall_out_div = stall_divider || stall_multiplier;
     end
   endgenerate
 

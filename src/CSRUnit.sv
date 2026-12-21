@@ -96,7 +96,6 @@ module CSRUnit
 
 
       op_out_next[0] = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
           valid: 1,
           opcode: csrq_next[csrq_rp_next].op.opcode,
           op_addr: csrq_next[csrq_rp_next].op.op_addr,

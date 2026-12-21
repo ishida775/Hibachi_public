@@ -14,29 +14,14 @@
 `ifdef FPGA_COMPILE
 `HIBACHI_CONFIG_ERROR("ASIC_COMPILE and FPGA_COMPILE are mutually exclusive")
 `endif
-`ifdef VERILATOR_COMPILE
-`define ASIC_VERILATOR_COMPILE
-`else
-`define ASIC_SYNTH_COMPILE
-`endif
 `elsif FPGA_COMPILE
-`ifdef VERILATOR_COMPILE
-`define FPGA_VERILATOR_COMPILE
-`else
-`define FPGA_SYNTH_COMPILE
-`endif
 `else
 `HIBACHI_CONFIG_ERROR("Define either ASIC_COMPILE or FPGA_COMPILE")
 `endif
 `undef HIBACHI_CONFIG_ERROR
 
-// 旧来の名前. FPGA向けにVivadoで合成する場合（FPGA_SYNTH_COMPILE）と同じ意味.
-// 実機向けIOの切り替えには`ifndef VERILATOR_COMPILEを使う.
-`ifdef FPGA_SYNTH_COMPILE
-`ifndef VIVADO_COMPILE
-`define VIVADO_COMPILE
-`endif
-`endif
+// FPGA_COMPILE はシミュレーションでも定義される.
+// 実機だけで有効にするコードは, さらに`ifndef VERILATOR_COMPILEで囲む.
 
 
 
@@ -230,13 +215,8 @@ package COMMON_PARAMS;
   localparam int unsigned WORD_SIZE = 32;
   localparam int unsigned DWORD_SIZE = 64;
 
-  // [2026-12-09] F/D拡張(浮動小数点)を持つか. 0にすると浮動小数点関係の回路を全て持たない.
-  localparam bit HAS_FPU = 0;
-
-  // 整数の論理レジスタの数.
-  localparam int unsigned NUM_OF_INT_LOGREGS = 32;
-  // 論理レジスタの数. F/D拡張ありなら {is_fp, 番号} の6bitで,0..31が整数(x),32..63が浮動小数点(f).
-  localparam int unsigned NUM_OF_LOGREGS = HAS_FPU ? 2 * NUM_OF_INT_LOGREGS : NUM_OF_INT_LOGREGS;
+  // 論理レジスタの数.
+  localparam int unsigned NUM_OF_LOGREGS = 32;
   // 論理レジスタ番号のビット幅.
   localparam int unsigned LOGREG_IDX_WIDTH = $clog2(NUM_OF_LOGREGS);
 
@@ -280,13 +260,7 @@ package COMMON_PARAMS;
   // 物理レジスタの数.
   // arithmetic register と robが別々ではなく,一つの物理レジスタになっているタイプなので,
   // 物理レジスタの数 >= activelistのサイズ + 論理レジスタの数 である必要がある.
-  // [2026-12-09] 整数の物理レジスタの数(INTPRFの大きさ). 2の累乗であること.
-  localparam int unsigned NUM_OF_INT_PHYREGS = ACTIVELIST_SIZE + NUM_OF_INT_LOGREGS;
-  // 物理レジスタの数(タグの空間). F/D拡張ありなら,整数とFPで同じ数を持ち,タグのMSBが1ならFP(FPRF)のレジスタ.
-  localparam int unsigned NUM_OF_PHYREGS = HAS_FPU ? 2 * NUM_OF_INT_PHYREGS : NUM_OF_INT_PHYREGS;
-  localparam int unsigned PHYREGS_IDX_WIDTH = $clog2(NUM_OF_PHYREGS);
-  // 整数の物理レジスタ番号のビット幅(INTPRF/FPRFのインデックス).
-  localparam int unsigned INT_PHYREGS_IDX_WIDTH = $clog2(NUM_OF_INT_PHYREGS);
+  localparam int unsigned NUM_OF_PHYREGS = ACTIVELIST_SIZE + NUM_OF_LOGREGS;
 
 
   // アドレス変換を行わない場合(テスト用)
@@ -345,36 +319,22 @@ package COMMON_PARAMS;
   // localparam int unsigned NUM_OF_MMIO_EXE = 1;
 
   // 実行ユニットの出力ポートの合計が最大のフィードバック数.
-  // [2026-12-09] FPUの実行数(F/D拡張なしなら0).
-  localparam int unsigned NUM_OF_FPU_EXE = HAS_FPU ? 1 : 0;
-  // [2026-12-12] DIV(乗算,FpConvert含む), CSR, FPU の結果で1本のフィードバック(=PRFの書き込みポート,
-  // IQのwakeup,ALへの完了通知)を共有するか. どれも1命令ずつ処理する低頻度のユニットなので,
-  // 共有してもほとんど性能が落ちない. 同じサイクルに重なったら DIV > CSR > FPU の順に通し,
-  // CSRとFPUは結果を保持して待つ(Top.svのmisc_ready_csr/misc_ready_fpu).
+  // [2026-12-12] DIV(乗算含む), CSR の結果で1本のフィードバック(=PRFの書き込みポート,
+  // IQのwakeup,ALへの完了通知)を共有するか. どちらも1命令ずつ処理する低頻度のユニットなので,
+  // 共有してもほとんど性能が落ちない. 同じサイクルに重なったら DIV > CSR の順に通し,
+  // CSRは結果を保持して待つ(Top.svのmisc_ready_csr).
   // NUM_OF_DIV_EXE == NUM_OF_CSR_EXE == 1 を前提にする.
   localparam bit SHARE_MISC_RESULT_PORT = 1;
-  // フィードバックの並び: ALU, DIV, LD, ST, CSR, FPU.
-  // SHARE_MISC_RESULT_PORT のときは ALU, DIV(=CSR=FPU), LD, ST.
+  // フィードバックの並び: ALU, DIV, LD, ST, CSR.
+  // SHARE_MISC_RESULT_PORT のときは ALU, DIV(=CSR), LD, ST.
   localparam int unsigned NUM_OF_RESULT_FEEDBACKS = SHARE_MISC_RESULT_PORT
           ? NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE
-          : NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE +  NUM_OF_CSR_EXE + NUM_OF_FPU_EXE;
+          : NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE + NUM_OF_CSR_EXE;
   // 各実行ユニットのフィードバックの先頭番号.
   localparam int unsigned FB_DIV_BASE = NUM_OF_ARI_EXE;
   localparam int unsigned FB_LD_BASE = FB_DIV_BASE + NUM_OF_DIV_EXE;
   localparam int unsigned FB_ST_BASE = FB_LD_BASE + NUM_OF_LD_EXE;
   localparam int unsigned FB_CSR_BASE = SHARE_MISC_RESULT_PORT ? FB_DIV_BASE : FB_ST_BASE + NUM_OF_ST_EXE;
-  localparam int unsigned FB_FPU_BASE = SHARE_MISC_RESULT_PORT ? FB_DIV_BASE : FB_CSR_BASE + NUM_OF_CSR_EXE;
-  // --------------------------------------------------------------
-  // [2026-12-09] FP Issue Queue
-  // --------------------------------------------------------------
-  // FIQ(浮動小数点演算命令のin-orderのキュー)のエントリ数.
-  localparam int unsigned FIQ_SIZE = 8;
-  // [2026-12-12] FPRFのうちFPUのオペランド(rs1,rs2,rs3)を読むポートの数(1〜3).
-  // 3未満なら,必要なオペランドを複数サイクルに分けて読む(FPUは1命令ずつ処理するのでポートは空いている).
-  //   1: 2オペランドの命令は+1サイクル, FMADD等(3オペランド)は+2サイクル.
-  //   2: FMADD等だけ+1サイクル.  3: 追加サイクル無し.
-  localparam int unsigned NUM_OF_FPRF_FPU_READ_PORT = 1;
-
 
   // --------------------------------------------------------------=
   // LSU

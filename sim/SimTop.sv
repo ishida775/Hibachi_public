@@ -34,6 +34,7 @@ module SimTop (
   device_res_t ext_dev_res;
   logic hid_irq;
   CoreSystem system_i (
+      .cache_test('0), .test_rdata(),
       .clock(cpu_clock), .reset(cpu_reset),
       .mm_icache_port, .mm_dcache_port, .req_to_fb, .res_from_fb, .fb_full,
       .active_list_busy(),

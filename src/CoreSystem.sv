@@ -4,6 +4,8 @@
 
 // Shared integration of the CPU and the on-chip peripherals.
 module CoreSystem (
+    input HART_DEFS::cache_test_t cache_test,
+    output logic [1:0][31:0] test_rdata,
     input logic clock, reset,
     mm_icache_if.client mm_icache_port,
     mm_dcache_if.client mm_dcache_port,
@@ -32,6 +34,7 @@ module CoreSystem (
   logic uart_irq, tx_full;
 
   Top top (
+      .cache_test, .test_rdata,
       .clock_in(clock), .reset_in(reset),
       .mm_icache_port, .mm_dcache_port,
       .req_to_fb, .res_from_fb, .fb_full,
@@ -46,7 +49,7 @@ module CoreSystem (
     accel_req = '0;
     ext_dev_req = '0;
     if (req.valid) begin
-      case (get_device_name(req.paddr))
+      case (cache_test.active ? test_device(req.paddr) : get_device_name(req.paddr))
         DN_UART: uart_req = req;
         DN_ACCEL: accel_req = req;
         DN_EXTDEV: ext_dev_req = req;

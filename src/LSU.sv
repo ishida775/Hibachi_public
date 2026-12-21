@@ -38,6 +38,7 @@ module LSU
 ) (
     input logic clock,
     input logic reset,
+    input logic test_active,
 
     // stにamoを統合しているのは,amoの命令の数があまり多く無いと思い,毎回2ポート用意するのを避けたかったから.
     input vuop_back_t op_ld_in[NUM_OF_LD_ISSUE],
@@ -111,6 +112,12 @@ module LSU
     output logic stall_append_to_al
 );
 
+
+  // Bare-mode test programs use the device port for all non-local accesses.
+  function automatic device_name_e lsu_device(input logic [PADDR_WIDTH-1:0] addr);
+    if (test_active) return MemoryLayout::test_device(addr);
+    return MemoryLayout::get_device_name(addr);
+  endfunction
 
   //   // FOR DEBUG
   //   function automatic device_name_e get_device_name(
@@ -219,8 +226,6 @@ module LSU
   localparam int unsigned NUM_OF_BANK = NUM_OF_FETCH;
   localparam int unsigned BANK_IDX_WIDTH = $clog2(NUM_OF_BANK);
 
-
-  localparam int unsigned BYPASS_MAX = 4;
 
 
   // -------------------------------------------------------
@@ -414,6 +419,7 @@ module LSU
             .r_data(ldq_op_out_r_data_bit[cache_res_idx][ldq_op_out_gen_idx]),
             .w_en(ldq_op_out_w_en[ldq_op_out_gen_idx]),
             .w_ram_idx(ldq_op_out_w_idx[ldq_op_out_gen_idx]),
+            .w_mask('1),
             .w_data(ldq_op_out_w_data_bit[ldq_op_out_gen_idx])
         );
       end
@@ -461,6 +467,7 @@ module LSU
           .r_data(ldq_tlb_r_data_bit[ldq_tlb_gen_idx]),
           .w_en(ldq_tlb_w_en[ldq_tlb_gen_idx]),
           .w_ram_idx(ldq_tlb_w_idx[ldq_tlb_gen_idx]),
+          .w_mask('1),
           .w_data(ldq_tlb_w_data_bit[ldq_tlb_gen_idx])
       );
     end
@@ -518,6 +525,7 @@ module LSU
             .r_data(ldq_bypass_r_data_bit[cache_res_idx][ldq_bank_idx]),
             .w_en(ldq_bypass_w_en[ldq_bank_idx]),
             .w_ram_idx(ldq_bypass_w_idx[ldq_bank_idx]),
+            .w_mask('1),
             .w_data(ldq_bypass_w_data_bit[ldq_bank_idx])
         );
       end
@@ -654,6 +662,7 @@ module LSU
           .r_data(stq_op_out_r_data_bit[stq_op_out_gen_idx]),
           .w_en(stq_op_out_w_en[stq_op_out_gen_idx]),
           .w_ram_idx(stq_op_out_w_idx[stq_op_out_gen_idx]),
+          .w_mask('1),
           .w_data(stq_op_out_w_data_bit[stq_op_out_gen_idx])
       );
     end
@@ -700,6 +709,7 @@ module LSU
           .r_data(stq_tlb_r_data_bit[stq_tlb_gen_idx]),
           .w_en(stq_tlb_w_en[stq_tlb_gen_idx]),
           .w_ram_idx(stq_tlb_w_idx[stq_tlb_gen_idx]),
+          .w_mask('1),
           .w_data(stq_tlb_w_data_bit[stq_tlb_gen_idx])
       );
     end
@@ -1153,42 +1163,101 @@ module LSU
   // ------------------------------------------------------------------------------------------------------------------
   // feceqからfence tableの作成
   // ------------------------------------------------------------------------------------------------------------------
+  // ld,stそれぞれについて,後続をブロックするfenceの内,最も古いもの.
+  // [2026-12-22] 以前は毎サイクルfenceqの走査から始めていて,LSUの長いパスの始点になっていた.
+  // fenceqの次の状態から1サイクル前に求めてFFに置く. 値はfenceqを直接走査した場合と常に同じ.
+  typedef struct packed {
+    logic valid;
+    logic [AL_IDX_WIDTH-1:0] al_idx;
+  } fence_head_t;
+  fence_head_t ld_fence, ld_fence_next;
+  fence_head_t st_fence, st_fence_next;
+
+  // [2026-12-07] fenceqのうち,先頭からkillされずに残るエントリ数.
+  logic fenceq_kill;
+  int unsigned fenceq_keep;
+
+  // al_idxの命令が,fence以降にあるか(fence自身も含む).
+  function automatic logic is_fence_blocked(input fence_head_t fence,
+                                            input logic [AL_IDX_WIDTH-1:0] al_idx);
+    return fence.valid && AL_IDX_WIDTH'(al_idx - lsu_al_rp) >= AL_IDX_WIDTH'(fence.al_idx - lsu_al_rp);
+  endfunction
+
   always_comb begin
-    // 新しいfenceから探索していくことで
-    // st,ldそれぞれについて,ブロックしてくるfenceの内,最も古いもののal_idxを**_oldest_block_al_idxとする
-    automatic logic ld_oldest_block_valid = 0;
-    automatic logic st_oldest_block_valid = 0;
-    automatic logic [AL_IDX_WIDTH-1:0] ld_oldest_block_al_idx = 0;
-    automatic logic [AL_IDX_WIDTH-1:0] st_oldest_block_al_idx = 0;
-    ft = '{default: 0};
+    // このサイクルの終わりに残るエントリの数(削除と追加の分は含まない).
+    automatic logic [FENCEQ_IDX_WIDTH:0] remain = fenceq_kill
+        ? (FENCEQ_IDX_WIDTH + 1)'(fenceq_keep) : noei_fenceq;
+    ld_fence_next = '0;
+    st_fence_next = '0;
+    // 古い順に,残るエントリ,このサイクルに入ってくるエントリの順で探す.
     for (int unsigned i = 0; i < FENCEQ_SIZE; i++) begin
-      automatic logic [FENCEQ_IDX_WIDTH-1:0] fenceq_idx = fenceq_rp + FENCEQ_IDX_WIDTH'(i);
-      if (fenceq_idx == fenceq_wp) begin
-        break;
-      end
-      if (!ld_oldest_block_valid && fenceq[fenceq_idx].block_suc_ld) begin
-        ld_oldest_block_valid  = 1;
-        ld_oldest_block_al_idx = fenceq[fenceq_idx].al_idx;
-      end
-      if (!st_oldest_block_valid && fenceq[fenceq_idx].block_suc_st) begin
-        st_oldest_block_valid  = 1;
-        st_oldest_block_al_idx = fenceq[fenceq_idx].al_idx;
+      automatic logic [FENCEQ_IDX_WIDTH-1:0] idx = fenceq_rp + FENCEQ_IDX_WIDTH'(i);
+      if (i >= num_of_del_fence && i < 32'(remain)) begin
+        if (!ld_fence_next.valid && fenceq[idx].block_suc_ld)
+          ld_fence_next = '{valid: 1, al_idx: fenceq[idx].al_idx};
+        if (!st_fence_next.valid && fenceq[idx].block_suc_st)
+          st_fence_next = '{valid: 1, al_idx: fenceq[idx].al_idx};
       end
     end
+    for (int unsigned i = 0; i < NUM_OF_FETCH; i++) begin
+      if (i < num_of_new_fence) begin
+        if (!ld_fence_next.valid && fenceq_update[i].block_suc_ld)
+          ld_fence_next = '{valid: 1, al_idx: fenceq_update[i].al_idx};
+        if (!st_fence_next.valid && fenceq_update[i].block_suc_st)
+          st_fence_next = '{valid: 1, al_idx: fenceq_update[i].al_idx};
+      end
+    end
+  end
 
-    // ftの作成.
-    begin
-      automatic logic ld_blocked = 0;
-      automatic logic st_blocked = 0;
-      for (int unsigned i = 0; i < ACTIVELIST_SIZE; i++) begin
-        automatic logic [AL_IDX_WIDTH-1:0] al_idx = renamer_port.al_rp + AL_IDX_WIDTH'(i);
-        if (ld_oldest_block_valid && al_idx == ld_oldest_block_al_idx) begin
-          ld_blocked = 1;
-        end
-        if (st_oldest_block_valid && al_idx == st_oldest_block_al_idx) begin
-          st_blocked = 1;
-        end
-        ft[al_idx] = '{ld_blocked: ld_blocked, st_blocked: st_blocked};
+  always_ff @(posedge clock) begin
+    if (reset || flush_in) begin
+      ld_fence <= '0;
+      st_fence <= '0;
+    end else begin
+      ld_fence <= ld_fence_next;
+      st_fence <= st_fence_next;
+    end
+  end
+
+  always_comb begin
+    for (int unsigned i = 0; i < ACTIVELIST_SIZE; i++) begin
+      ft[i] = '{
+          ld_blocked: is_fence_blocked(ld_fence, AL_IDX_WIDTH'(i)),
+          st_blocked: is_fence_blocked(st_fence, AL_IDX_WIDTH'(i))
+      };
+    end
+  end
+
+  // ------------------------------------------------------------------------------------------
+  // [2026-12-22] ldq同士,stq同士の古さの表. 複数の候補から最も古い(新しい)ものを1段で選ぶのに使う.
+  // ldq_older[e][f]: エントリeがfより古い. 番号は {bank_idx, inbank_idx}.
+  // どちらも有効なエントリのときだけ意味を持つ.
+  // ------------------------------------------------------------------------------------------
+  localparam int unsigned LDQ_SIZE = NUM_OF_BANK * LDQ_BANK_SIZE;
+  localparam int unsigned STQ_SIZE = NUM_OF_BANK * STQ_BANK_SIZE;
+  logic [LDQ_SIZE-1:0] ldq_older[LDQ_SIZE];
+  logic [STQ_SIZE-1:0] stq_older[STQ_SIZE];
+  always_comb begin
+    automatic logic [AL_IDX_WIDTH-1:0] ldq_age[LDQ_SIZE];
+    automatic logic [AL_IDX_WIDTH-1:0] stq_age[STQ_SIZE];
+    for (int unsigned e = 0; e < LDQ_SIZE; e++) begin
+      ldq_age[e]   = ldq_to_al_idx[e/LDQ_BANK_SIZE][e%LDQ_BANK_SIZE] - lsu_al_rp;
+      ldq_older[e] = '0;
+    end
+    for (int unsigned e = 0; e < STQ_SIZE; e++) begin
+      stq_age[e]   = stq_to_al_idx[e/STQ_BANK_SIZE][e%STQ_BANK_SIZE] - lsu_al_rp;
+      stq_older[e] = '0;
+    end
+    for (int unsigned e = 0; e < LDQ_SIZE; e++) begin
+      for (int unsigned f = e + 1; f < LDQ_SIZE; f++) begin
+        ldq_older[e][f] = ldq_age[e] < ldq_age[f];
+        ldq_older[f][e] = !(ldq_age[e] < ldq_age[f]);
+      end
+    end
+    for (int unsigned e = 0; e < STQ_SIZE; e++) begin
+      for (int unsigned f = e + 1; f < STQ_SIZE; f++) begin
+        stq_older[e][f] = stq_age[e] < stq_age[f];
+        stq_older[f][e] = !(stq_age[e] < stq_age[f]);
       end
     end
   end
@@ -1234,6 +1303,11 @@ module LSU
   stq_ent_t stq_pf_avail[NUM_OF_BANK];
   stq_ent_t stq_af_avail[NUM_OF_BANK];
 
+  logic [LDQ_BANK_SIZE-1:0] ldq_unblocked[NUM_OF_BANK];
+  logic [LDQ_BANK_SIZE-1:0] ldq_at_head[NUM_OF_BANK];  // alの先頭にあるか
+  logic [STQ_BANK_SIZE-1:0] stq_unblocked[NUM_OF_BANK];
+  logic [STQ_BANK_SIZE-1:0] stq_at_head[NUM_OF_BANK];
+
   int unsigned ld_free_counter[NUM_OF_BANK];
   int unsigned st_free_counter[NUM_OF_BANK];
 
@@ -1261,6 +1335,18 @@ module LSU
     stq_pf_avail               = '{default: '0};
     stq_af_avail               = '{default: '0};
 
+    // fenceにブロックされていないかは,走査の順番に並べ替える前にエントリごとに求める.
+    for (int unsigned i = 0; i < NUM_OF_BANK; i++) begin
+      for (int unsigned j = 0; j < LDQ_BANK_SIZE; j++) begin
+        ldq_unblocked[i][j] = !is_fence_blocked(ld_fence, ldq_to_al_idx[i][j]);
+        ldq_at_head[i][j]   = renamer_port.al_rp == ldq_to_al_idx[i][j];
+      end
+      for (int unsigned j = 0; j < STQ_BANK_SIZE; j++) begin
+        stq_unblocked[i][j] = !is_fence_blocked(st_fence, stq_to_al_idx[i][j]);
+        stq_at_head[i][j]   = renamer_port.al_rp == stq_to_al_idx[i][j];
+      end
+    end
+
     // ldの各種availを作成.
     for (int unsigned i = 0; i < NUM_OF_BANK; i++) begin
       for (int unsigned j = 0; j < LDQ_BANK_SIZE; j++) begin
@@ -1270,10 +1356,10 @@ module LSU
           ld_free_counter[i] = ld_free_counter[i] + 1;
         end else if (ldq_state[i][ldq_idx] == LD_BEFORE_TLB_REQUEST) begin
           ldq_before_tlb_avail[i] = '{valid: 1, ldq_idx: ldq_idx};
-        end else if (ldq_state[i][ldq_idx] == LD_BEFORE_CACHE_REQUEST && !ft[ldq_to_al_idx[i][ldq_idx]].ld_blocked) begin
+        end else if (ldq_state[i][ldq_idx] == LD_BEFORE_CACHE_REQUEST && ldq_unblocked[i][ldq_idx]) begin
           ldq_before_cache_req_avail[i] = '{valid: 1, ldq_idx: ldq_idx};
-        end else if (ldq_state[i][ldq_idx] == LD_BEFORE_MMIO_REQUEST && renamer_port.al_rp == ldq_to_al_idx[i][ldq_idx] 
-                    && !ft[ldq_to_al_idx[i][ldq_idx]].ld_blocked) begin
+        end else if (ldq_state[i][ldq_idx] == LD_BEFORE_MMIO_REQUEST && ldq_at_head[i][ldq_idx] 
+                    && ldq_unblocked[i][ldq_idx]) begin
           ldq_before_mmio_req_avail[i] = '{valid: 1, ldq_idx: ldq_idx};
         end else if (ldq_state[i][ldq_idx] == LD_PAGE_FAULT) begin
           ldq_pf_avail[i] = '{valid: 1, ldq_idx: ldq_idx};
@@ -1294,14 +1380,14 @@ module LSU
           stq_before_tlb_avail[i] = '{valid: 1, stq_idx: stq_idx};
         end else if (stq_state[i][stq_idx] == ST_BEFORE_TLB_REQUEST_CONDITIONAL) begin
           stq_before_tlb_cond_avail[i] = '{valid: 1, stq_idx: stq_idx};
-        end else if (stq_state[i][stq_idx] == ST_BEFORE_EXE && !ft[stq_to_al_idx[i][stq_idx]].st_blocked) begin
+        end else if (stq_state[i][stq_idx] == ST_BEFORE_EXE && stq_unblocked[i][stq_idx]) begin
           stq_before_exe_avail[i] = '{valid: 1, stq_idx: stq_idx};
-        end else if(stq_state[i][stq_idx] == ST_BEFORE_EXE_CONDITIONAL && renamer_port.al_rp == stq_to_al_idx[i][stq_idx]
-              && !ft[stq_to_al_idx[i][stq_idx]].st_blocked) begin
+        end else if(stq_state[i][stq_idx] == ST_BEFORE_EXE_CONDITIONAL && stq_at_head[i][stq_idx]
+              && stq_unblocked[i][stq_idx]) begin
           // scはalの先頭にあれば実行はできる.成功かどうかは実行時に判断する.
           stq_before_exe_cond_avail[i] = '{valid: 1, stq_idx: stq_idx};
-        end else if (stq_state[i][stq_idx] == ST_BEFORE_MMIO_EXE && renamer_port.al_rp == stq_to_al_idx[i][stq_idx]
-              && !ft[stq_to_al_idx[i][stq_idx]].st_blocked) begin
+        end else if (stq_state[i][stq_idx] == ST_BEFORE_MMIO_EXE && stq_at_head[i][stq_idx]
+              && stq_unblocked[i][stq_idx]) begin
           stq_before_mmio_exe_avail[i] = '{valid: 1, stq_idx: stq_idx};
         end else if (stq_state[i][stq_idx] == ST_PAGE_FAULT) begin
           stq_pf_avail[i] = '{valid: 1, stq_idx: stq_idx};
@@ -1607,12 +1693,12 @@ module LSU
               ldq_idx: ldq_idx,
               next_state: LD_NONE
           };
-          if (get_device_name(target_paddr) == DN_DRAM) begin
+          if (lsu_device(target_paddr) == DN_DRAM) begin
             // メインメモリのpaddr.
             ldq_op_in_update[i].next_state = LD_BEFORE_CACHE_REQUEST;
             // $display("\n[LOG][LSU.sv] before_cache_request\n");
             // dump_op(op_ld_in[i]);
-          end else if (get_device_name(
+          end else if (lsu_device(
                   target_paddr
               ) inside {DN_BOOTLOADER, DN_CLINT, DN_PLIC, DN_UART, DN_ACCEL, DN_EXTDEV, DN_FB}) begin
             ldq_op_in_update[i].next_state = LD_BEFORE_MMIO_REQUEST;
@@ -1733,10 +1819,10 @@ module LSU
               ldq_idx: ldq_idx,
               next_state: LD_NONE
           };
-          if (get_device_name(target_paddr) == DN_DRAM) begin
+          if (lsu_device(target_paddr) == DN_DRAM) begin
             // メインメモリのpaddr.
             ldq_op_in_update[NUM_OF_LD_ISSUE+i].next_state = LD_BEFORE_CACHE_REQUEST;
-          end else if (get_device_name(
+          end else if (lsu_device(
                   target_paddr
               ) inside {DN_BOOTLOADER, DN_CLINT, DN_PLIC, DN_UART, DN_ACCEL, DN_EXTDEV, DN_FB}) begin
             // deviceのpaddr
@@ -1896,10 +1982,10 @@ module LSU
             stq_op_in_update[i].next_state = ST_BEFORE_EXE_CONDITIONAL;
           end else if (is_amo_opcode(op_st_amo_in[i].opcode)) begin
             stq_op_in_update[i].next_state = ST_AMO_WAITING_RS2;
-          end else if (get_device_name(target_paddr) == DN_DRAM) begin
+          end else if (lsu_device(target_paddr) == DN_DRAM) begin
             // メインメモリのpaddr.
             stq_op_in_update[i].next_state = ST_BEFORE_EXE;
-          end else if (get_device_name(
+          end else if (lsu_device(
                   target_paddr
               ) inside {DN_BOOTLOADER, DN_CLINT, DN_PLIC, DN_UART, DN_ACCEL, DN_EXTDEV, DN_FB}) begin
             // deviceのpaddr
@@ -2417,7 +2503,7 @@ module LSU
     automatic logic [PADDR_WIDTH-1:0] paddr = to_paddr(64'(op_ld_in[0].rs1_val + op_ld_in[0].imm));
     ld_fast_cand = '{default: 0};
     if (op_ld_in[0].valid && (priv_rval == M_MODE || satp.as_satp.MODE == 0 || MMU_DISABLED)) begin
-      if (get_device_name(paddr) == DN_DRAM && !ft[op_ld_in[0].al_idx].ld_blocked
+      if (lsu_device(paddr) == DN_DRAM && !is_fence_blocked(ld_fence, op_ld_in[0].al_idx)
           && !ldq_kill_now[bank_idx][ldq_idx]) begin
         ld_fast_cand = '{
             valid: 1,
@@ -2501,16 +2587,8 @@ module LSU
     for (int unsigned i = 0; i < NUM_OF_LD_EXE; i++) begin
 
       // 実行するld命令に対して,stq[stq_bank_idx][stq_idx]がバイパスを行うか.
-      automatic logic is_bypass[NUM_OF_BANK][STQ_BANK_SIZE];
-
-      // is_bypassで4つ以下なら,bypass_infoに入れて,バイパスを行う.
-      // バイパス元が4つ以下ならバイパスするが,5以上ならパスする.
-      // これは計算量を抑えるため.
-      automatic bypass_info_t bypass_info[BYPASS_MAX] = '{default: 0};
-      automatic int unsigned bypass_info_counter = 0;
-
-      // 前のst命令に依存性があるが,バイパスが不可能か.
-      automatic logic bypass_incident = 0;
+      // 番号は {bank_idx, inbank_idx} (stq_olderと同じ).
+      automatic logic [STQ_SIZE-1:0] is_bypass = '0;
 
       // このサイクルにcacheに出すst命令で同じpaddrのものがあれば中止する
       automatic logic paddr_dup = 0;
@@ -2545,11 +2623,6 @@ module LSU
       automatic logic [PADDR_WIDTH-1:0] mmio_paddr = 0;
       // このサイクルに実行/dcache出力されるst命令とmmio ldのpaddrが重なるか(paddr_dupのmmio版).
       automatic logic mmio_paddr_dup = 0;
-
-
-      for (int unsigned j = 0; j < NUM_OF_BANK; j++) begin
-        is_bypass[j] = '{default: 0};
-      end
 
 
       for (int unsigned b = 0; b < NUM_OF_BANK; b++) begin
@@ -2614,35 +2687,37 @@ module LSU
               ld_paddr
           );
           if (st_has_done && is_st_before_ld && is_same_paddr_db_aligned) begin
-            is_bypass[stq_bank_idx][stq_idx] = 1;
+            is_bypass[stq_bank_idx*STQ_BANK_SIZE+stq_idx] = 1;
           end
         end
       end
 
-      // is_bypassからbpass_info,bypass_incidentを作成.
-      // 途中でbreakするのはbypass_infoの配列外書き込みを避けるため.
-      // bypass_maxの回数より多くbypassする場合は,実行を失敗させる.
-      for (int unsigned j = 0; j < NUM_OF_BANK; j++) begin
-        for (int unsigned k = 0; k < STQ_BANK_SIZE; k++) begin
-          if (is_bypass[j][k]) begin
-            if (bypass_info_counter >= BYPASS_MAX) begin
-              bypass_incident = 1;
-              break;
-            end
-            bypass_info[bypass_info_counter] = '{
-                valid: 1,
-                bank_idx: BANK_IDX_WIDTH'(j),
-                stq_idx: STQ_INBANK_IDX_WIDTH'(k),
-                al_idx: stq_to_al_idx[j][k]
+      // バイトごとに,そのバイトを書くst命令の内,最も新しいものをバイパス元にする.
+      // [2026-12-22] 以前は候補を4つまでに詰めてから順番に比べていて(5つ以上なら実行を延期),長いパスになっていた.
+      // stq_olderを使って全エントリから1段で選ぶので,候補の数の制限は無い.
+      // 使われるのはこのld命令が実際に実行されたとき(executed_ld_info.valid)だけなので,ここでは条件を付けない.
+      for (int unsigned k = 0; k < 8; k++) begin
+        automatic logic [STQ_SIZE-1:0] cand = '0;
+        for (int unsigned e = 0; e < STQ_SIZE; e++) begin
+          cand[e] = is_bypass[e] && stq_mask[e/STQ_BANK_SIZE][e%STQ_BANK_SIZE][k] && ld_mask_cur[k];
+        end
+        for (int unsigned e = 0; e < STQ_SIZE; e++) begin
+          // 自分より新しい候補が無ければ選ぶ. 選ばれるのは高々1つなので,ORでまとめる.
+          if (cand[e] && (cand & stq_older[e]) == '0) begin
+            bypass_byte_info[i][k] |= {
+              1'b1,
+              stq_to_al_idx[e/STQ_BANK_SIZE][e%STQ_BANK_SIZE],
+              BANK_IDX_WIDTH'(e / STQ_BANK_SIZE),
+              STQ_INBANK_IDX_WIDTH'(e % STQ_BANK_SIZE)
             };
-            bypass_info_counter++;
           end
         end
-        if (bypass_incident) break;
+        // rs2_bypassからバイパスするデータを読み出す番号.
+        stq_rs2_bypass_r_idx[k][i] = {bypass_byte_info[i][k].stq_idx, bypass_byte_info[i][k].bank_idx};
       end
 
       // このサイクルに実行されるst命令(コミットされてdcacheに出されるのではなくてあくまでexe)で同じpaddrのものがあれば中止する.
-      // なぜならこのサイクルで新しくdoneに入るが,それはbypass_incidentでチェックされない.
+      // なぜならこのサイクルで新しくdoneに入るが,それは上のis_bypassには含まれない.
       for (int unsigned st_idx = 0; st_idx < NUM_OF_ST_EXE; st_idx++) begin
         automatic logic [BANK_IDX_WIDTH-1:0] stq_bank_idx = st_exe_info[st_idx].bank_idx;
         automatic logic [STQ_INBANK_IDX_WIDTH-1:0] stq_idx = st_exe_info[st_idx].stq_idx;
@@ -2698,14 +2773,14 @@ module LSU
       end
 
       // [2026-12-09] mmio ldをplic/clintへ出す.
-      // 元は下のif文の中でld_paddrを使って出していたが,ld_paddrやbypass_incident,paddr_dupは
+      // 元は下のif文の中でld_paddrを使って出していたが,ld_paddrやpaddr_dupは
       // fast pathのアドレス加算に構造的に依存し,それがplic内部を経てmip.SEIPまでの最悪パスになっていた.
       // mmio ldの場合は以下が成り立つので,LDQの値だけで同じ判定ができる.
       //  - fast pathは使われない(ld_is_mmioならexe_avail_vec!=0) ので ld_paddr==mmio_paddr, paddr_dup==mmio_paddr_dup.
       //  - mmio ldはALの先頭(al_rp)でのみ準備済みになり,それより古いst命令はコミット時にSTQから削除済み.
-      //    よってis_bypassは全て0で,bypass_incidentは常に0.
+      //    よってis_bypassは全て0.
       if (ld_is_mmio && !dcache_noroom && !mmio_paddr_dup) begin
-        case (get_device_name(
+        case (lsu_device(
             mmio_paddr
         ))
           DN_CLINT: begin
@@ -2744,7 +2819,7 @@ module LSU
         endcase
       end
       // [2026-12-15] fbへ出せないときは状態を進めない.
-      if (ld_is_mmio && get_device_name(mmio_paddr) == DN_FB
+      if (ld_is_mmio && lsu_device(mmio_paddr) == DN_FB
           && (fb_full || fb_ld_inflight || fb_ld_discard)) begin
         mmio_paddr_dup = 1;
       end
@@ -2753,48 +2828,14 @@ module LSU
       // TODO: mmioまで止めなくてもいいかも.
       // [2026-12-12] mmio ldは上で mmio_paddr_dup のときplic/clintへ出さないので,状態も進めない.
       if (ld_ready
-          && !bypass_incident && !dcache_noroom && !paddr_dup && !(ld_is_mmio && mmio_paddr_dup)) begin
+          && !dcache_noroom && !paddr_dup && !(ld_is_mmio && mmio_paddr_dup)) begin
 
         // 実行情報を記録
         executed_ld_info[i] = '{valid: 1, ldq_bank_idx: ldq_bank_idx, ldq_idx: ldq_idx};
 
-        // どこからバイパスするためのデータを持ってくるのかを特定する.
-        for (int unsigned j = 0; j < BYPASS_MAX; j++) begin
-          if (bypass_info[j].valid) begin
-            for (int unsigned k = 0; k < 8; k++) begin
-              automatic logic [BANK_IDX_WIDTH-1:0] stq_bank_idx = bypass_info[j].bank_idx;
-              automatic logic [STQ_INBANK_IDX_WIDTH-1:0] stq_idx = bypass_info[j].stq_idx;
-
-              // 初めてのbypass_byte_infoのエントリか,あるいは既存のエントリよりも若いエントリの場合はアップデートする.
-              // (ただし,バイパス先とバイパスもとが両方maskされている=有効な場合に限る.)
-              automatic
-              logic
-              should_bypass = stq_mask[stq_bank_idx][stq_idx][k] && ld_mask_cur[k];
-              automatic
-              logic
-              better_bypass = !bypass_byte_info[i][k].valid || is_left_older(
-                  stq_to_al_idx[bypass_byte_info[i][k].bank_idx][bypass_byte_info[i][k].stq_idx],
-                  stq_to_al_idx[stq_bank_idx][stq_idx]
-              );
-              if (better_bypass && should_bypass) begin
-                // 
-                bypass_byte_info[i][k] = '{
-                    valid: 1,
-                    al_idx: stq_to_al_idx[stq_bank_idx][stq_idx],
-                    bank_idx: stq_bank_idx,
-                    stq_idx: stq_idx
-                };
-              end
-            end
-          end
-        end
-
         // rs2_bypassからバイパスするデータを読み出す.
         for (int unsigned byte_idx = 0; byte_idx < 8; byte_idx++) begin
           stq_rs2_bypass_r_en[byte_idx][i] = 1;
-          stq_rs2_bypass_r_idx[byte_idx][i] = {
-            bypass_byte_info[i][byte_idx].stq_idx, bypass_byte_info[i][byte_idx].bank_idx
-          };
         end
 
         // ld命令を実際にキャッシュに出す.
@@ -2928,6 +2969,10 @@ module LSU
 
 
   always_comb begin
+    // このサイクルに実行するst命令より後ろにあるのに,先に実行されてしまった同じアドレスのld命令.
+    // 番号は {bank_idx, inbank_idx} (ldq_olderと同じ).
+    automatic logic [LDQ_SIZE-1:0] violated = '0;
+
     ld_speculative_feedback_valid_next = 0;
     ld_speculative_feedback_al_idx_next = 0;
 
@@ -2947,7 +2992,6 @@ module LSU
       automatic logic ld_already_executed = 0;
       automatic logic raw_order = 0;
       automatic logic addr_dw_aligned_match = 0;
-      automatic logic better_choice = 0;
 
 
       automatic int unsigned mask_size = 0;
@@ -2986,17 +3030,8 @@ module LSU
             addr_dw_aligned_match = to_dw_aligned_paddr(stq_paddr[stq_bank_idx][stq_idx]) ==
                 to_dw_aligned_paddr(ldq_paddr[ldq_bank_idx][ldq_idx]);
 
-            // 初めて検出したraw違反か,前に検出したldより古いものである場合のみld_speculative_feedbackを更新する.
-            better_choice = !ld_speculative_feedback_valid_next || is_left_older(
-                ldq_to_al_idx[ldq_bank_idx][ldq_idx], ld_speculative_feedback_al_idx_next);
-
-
-            if (ld_already_executed && raw_order && addr_dw_aligned_match && better_choice) begin
-              // ヒットしたらint issue queueとrenamerにフィードバックする.
-              // $display("[LOG][LSU.sv] ld retry addr:%h", to_dw_aligned_paddr(
-              //          ldq_paddr[ldq_bank_idx][ldq_idx]));
-              ld_speculative_feedback_valid_next  = 1;
-              ld_speculative_feedback_al_idx_next = ldq_to_al_idx[ldq_bank_idx][ldq_idx];
+            if (ld_already_executed && raw_order && addr_dw_aligned_match) begin
+              violated[ldq_bank_idx*LDQ_BANK_SIZE+ldq_idx] = 1;
             end
           end
         end
@@ -3122,6 +3157,17 @@ module LSU
 
       end
     end
+
+    // raw違反のld命令の内,最も古いものをint issue queueとrenamerにフィードバックする.
+    // [2026-12-22] 以前はldqの全エントリを順番に比べていて,最長パスになっていた.
+    ld_speculative_feedback_valid_next = violated != '0;
+    for (int unsigned e = 0; e < LDQ_SIZE; e++) begin
+      automatic logic [LDQ_SIZE-1:0] older_than_e = '0;
+      for (int unsigned f = 0; f < LDQ_SIZE; f++) older_than_e[f] = ldq_older[f][e];
+      if (violated[e] && (violated & older_than_e) == '0) begin
+        ld_speculative_feedback_al_idx_next |= ldq_to_al_idx[e/LDQ_BANK_SIZE][e%LDQ_BANK_SIZE];
+      end
+    end
   end
 
   always_comb begin
@@ -3132,7 +3178,6 @@ module LSU
         if (st_exe_info_prev[i].st_exe_type == ST_EXE) begin
           // 普通のstore
           op_st_out[i] = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
               valid: 1,
               opcode: stq_op_out_r_data_strc[st_exe_info_prev[i].bank_idx].opcode,
               op_addr: stq_op_out_r_data_strc[st_exe_info_prev[i].bank_idx].op_vaddr,
@@ -3158,7 +3203,6 @@ module LSU
         end else if (st_exe_info_prev[i].st_exe_type == SC_EXE) begin
           // store_conditional
           op_st_out[i] = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
               valid: 1,
               opcode: stq_op_out_r_data_strc[st_exe_info_prev[i].bank_idx].opcode,
               op_addr: stq_op_out_r_data_strc[st_exe_info_prev[i].bank_idx].op_vaddr,
@@ -3184,7 +3228,6 @@ module LSU
         end else if (st_exe_info_prev[i].st_exe_type == ST_MMIO_EXE) begin
           // store mmio
           op_st_out[i] = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
               valid: 1,
               opcode: stq_op_out_r_data_strc[st_exe_info_prev[i].bank_idx].opcode,
               op_addr: stq_op_out_r_data_strc[st_exe_info_prev[i].bank_idx].op_vaddr,
@@ -3209,7 +3252,6 @@ module LSU
           };
         end else if (st_exe_info_prev[i].st_exe_type == ST_PF) begin
           op_st_out[i] = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
               valid: 1,
               opcode: stq_op_out_r_data_strc[st_exe_info_prev[i].bank_idx].opcode,
               op_addr: stq_op_out_r_data_strc[st_exe_info_prev[i].bank_idx].op_vaddr,
@@ -3234,7 +3276,6 @@ module LSU
           };
         end else if (st_exe_info_prev[i].st_exe_type == ST_AF) begin
           op_st_out[i] = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
               valid: 1,
               opcode: stq_op_out_r_data_strc[st_exe_info_prev[i].bank_idx].opcode,
               op_addr: stq_op_out_r_data_strc[st_exe_info_prev[i].bank_idx].op_vaddr,
@@ -3636,7 +3677,6 @@ module LSU
 
           // op_ld_out
           op_ld_out[i] = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
               valid: 1,
               opcode: ldq_op_out_r_data_strc[i][ldq_bank_idx].opcode,
               op_addr: ldq_op_out_r_data_strc[i][ldq_bank_idx].op_vaddr,
@@ -3692,7 +3732,6 @@ module LSU
 
 
           op_ld_out[i] = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
               valid: 1,
               opcode: ldq_op_out_r_data_strc[i][ldq_bank_idx].opcode,
               op_addr: ldq_op_out_r_data_strc[i][ldq_bank_idx].op_vaddr,
@@ -3715,7 +3754,6 @@ module LSU
           ldq_idx = ld_op_out_info_prev[i].ldq_idx;
 
           op_ld_out[i] = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
               valid: 1,
               opcode: ldq_op_out_r_data_strc[i][ldq_bank_idx].opcode,
               op_addr: ldq_op_out_r_data_strc[i][ldq_bank_idx].op_vaddr,
@@ -3739,7 +3777,6 @@ module LSU
           ldq_idx = ld_op_out_info_prev[i].ldq_idx;
 
           op_ld_out[i] = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
               valid: 1,
               opcode: ldq_op_out_r_data_strc[i][ldq_bank_idx].opcode,
               op_addr: ldq_op_out_r_data_strc[i][ldq_bank_idx].op_vaddr,
@@ -3966,7 +4003,7 @@ module LSU
 
       if (st_ent_to_dcache_prev[i].valid) begin
 
-        case (get_device_name(
+        case (lsu_device(
             stq_paddr[stq_bank_idx][stq_idx]
         ))
           DN_DRAM: begin
@@ -4049,9 +4086,7 @@ module LSU
     end
   end
 
-  // [2026-12-07] fenceqのうち,先頭からkillされずに残るエントリ数.
-  logic fenceq_kill;
-  int unsigned fenceq_keep;
+  // fenceqのうち,先頭からkillされずに残るエントリ数(宣言はfence tableの節).
   always_comb begin
     automatic logic stop = 0;
     fenceq_kill = 0;

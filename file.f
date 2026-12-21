@@ -28,10 +28,6 @@ src/CoreSystem.sv
 src/Decoder.sv
 src/Divider.sv
 src/EcdsaAccelDevice.sv
-src/FPRF.sv
-src/FPU.sv
-src/FpConvert.sv
-src/FpIssueQueue.sv
 src/FreeList.sv
 src/IFQ.sv
 src/INTPRF.sv
@@ -41,6 +37,7 @@ src/LSU.sv
 src/LVTRAM.sv
 src/LVTRAM_MASKED.sv
 src/MMU.sv
+src/MicroBTB.sv
 src/Multiplier.sv
 src/PCBypass.sv
 src/PLIC.sv
@@ -59,4 +56,9 @@ src/uart_device.sv
 src/Top.sv
 common_modules/AsyncFifo.sv
 ASIC/src/ExtLink.sv
+ASIC/src/sram_1r1w_model.sv
+ASIC/src/sram_32_256.sv
+ASIC/src/sram_64_1024.sv
+ASIC/src/sram_64_128.sv
+ASIC/src/sram_64_256.sv
 ASIC/src/soc_top.sv

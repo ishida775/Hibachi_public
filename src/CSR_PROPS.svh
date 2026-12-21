@@ -15,13 +15,6 @@ package CSR_PROPS;
   import COMMON_PARAMS::*;
 
   typedef enum logic [11:0] {
-    // Unprivileged Floating-Point CSRs
-    // FPUで発生した例外を示す.
-    // [2026-12-09] F/D拡張で有効にした.
-    FFLAGS = 12'h001,
-    FRM    = 12'h002,
-    FCSR   = 12'h003,
-
     // Unprivileged Vector CSRs
     // ベクトル拡張用
     /*  VSTART = 12'h008,
@@ -317,7 +310,7 @@ package CSR_PROPS;
     STIMECMP = 12'h14D,
 
 
-    // [2026-12-09] FRM(0x002)と重なるので,未使用の番号に移した.
+    // 未使用の番号.
     CSR_NONE = 12'h004
 
   } csr_name_e;
@@ -325,10 +318,6 @@ package CSR_PROPS;
   // csrの命令上で用いられる12bitのインデックスを内部的なレジスタのインデックスに変換する
   // function logic [7:0] internal_idx(csr_name_e csr_name);
   //   case (csr_name)
-  //     /*  FFLAGS: return 0;
-  //     FRM:    return 1;
-  //     FCSR:   return 2; */
-
   //     // 2. Unprivileged Vector CSRs
   //     /*  VSTART: return 3;
   //     VXSAT:  return 4;
@@ -611,10 +600,6 @@ package CSR_PROPS;
   // csrの命令上で用いられる12bitのインデックスを内部的なレジスタのインデックスに変換する
   function automatic logic [5:0] internal_idx(input csr_name_e csr_name);
     case (csr_name)
-      // [2026-12-09] fflags,frm,fcsrは1つのエントリ(fcsrの並び: [7:5]=frm, [4:0]=fflags)に持つ.
-      // CSRRFで名前ごとにビット位置を変換する.
-      FFLAGS, FRM, FCSR: return 53;
-
       // 2. Unprivileged Vector CSRs
       /*  VSTART: return 3;
     VXSAT:  return 4;
@@ -896,60 +881,6 @@ package CSR_PROPS;
 
 
   // -------------------------------------------------------------
-  // 1. Unprivileged Floating-Point CSRs
-  // -------------------------------------------------------------
-  // fcsrはfrm+fflags
-  typedef struct packed {
-    logic [58:0] reserved0;  // [63:5] 予約
-    logic        NV;         // [4]    Invalid operation
-    logic        DZ;         // [3]    Divide by zero
-    logic        OF;         // [2]    Overflow
-    logic        UF;         // [1]    Underflow
-    logic        NX;         // [0]    Inexact (rounded)
-  } fflags_t;
-
-  function automatic logic [XLEN-1:0] fflags_get_write_mask(input logic [XLEN-1:0] original_val);
-    return {XLEN{1'b1}};
-  endfunction
-
-  function automatic logic [XLEN-1:0] fflags_get_read_mask();
-    return {{59{1'b0}}, {5{1'b1}}};
-  endfunction
-
-
-  typedef struct packed {
-    logic [63:3] reserved0;  // [63:3] 予約
-    logic [2:0]  FRM;        // [2:0]  Rounding mode
-  } frm_t;
-
-  function automatic logic [XLEN-1:0] frm_get_read_mask();
-    return {XLEN{1'b1}};
-  endfunction
-
-  function automatic logic [XLEN-1:0] frm_get_write_mask(input logic [XLEN-1:0] original_val);
-    return {XLEN{1'b1}};
-  endfunction
-
-
-  typedef struct packed {
-    logic [63:8] reserved0;  // [63:8] 予約
-    logic [2:0]  FRM;        // [7:5]  Rounding mode
-    logic        NV;         // [4]    Invalid operation
-    logic        DZ;         // [3]    Divide by zero
-    logic        OF;         // [2]    Overflow
-    logic        UF;         // [1]    Underflow
-    logic        NX;         // [0]    Inexact (rounded)
-  } fcsr_t;
-
-  function automatic logic [XLEN-1:0] fcsr_get_read_mask();
-    return {XLEN{1'b1}};
-  endfunction
-
-  function automatic logic [XLEN-1:0] fcsr_get_write_mask(input logic [XLEN-1:0] original_val);
-    return {XLEN{1'b1}};
-  endfunction
-
-  // -------------------------------------------------------------
   // 2. Unprivileged Vector CSRs
   // -------------------------------------------------------------
 
@@ -1213,10 +1144,10 @@ package CSR_PROPS;
 
   function automatic logic [XLEN-1:0] sstatus_get_write_mask(input logic [XLEN-1:0] original_val);
     // [2026-12-09] sstatusから見えるビットだけ書ける. SDは読み出し時に作るので書かない.
-    // F/D拡張が無ければFSは0固定.
+    // 浮動小数点ユニットを持たないのでFSは0固定.
     sstatus_t mask_csr = '1;
     mask_csr.SD = 1'b0;
-    if (!HAS_FPU) mask_csr.FS = 2'b00;
+    mask_csr.FS = 2'b00;
     return sstatus_get_read_mask() & mask_csr;
   endfunction
 
@@ -1700,9 +1631,9 @@ package CSR_PROPS;
     mask.reserved2 = 7'b0;
     mask.XS = 2'b11;
     if (tmp.MPP == 2'b10) mask.MPP = 2'b00;
-    // [2026-12-09] F/D拡張が無ければFSは0固定.
-    mask.FS = HAS_FPU ? 2'b11 : 2'b00;
-    // SDは読み出し時にFS/VS/XSから作るので書き込まない.
+    // 浮動小数点ユニットを持たないのでFSは0固定.
+    mask.FS = 2'b00;
+    // SDは読み出し時にVS/XSから作るので書き込まない.
     mask.SD = 1'b0;
     mask.VS = 2'b11;
     mask.reserved3 = 1'b0;
@@ -2460,11 +2391,6 @@ package CSR_PROPS;
   typedef union packed {
     logic [XLEN-1:0] as_uint;  // ビットとして直接扱う汎用ビュー
 
-    // --- Unprivileged Floating-Point CSRs ---
-    fflags_t as_fflags;  // FFLAGS   = 12'h001
-    frm_t    as_frm;     // FRM      = 12'h002
-    fcsr_t   as_fcsr;    // FCSR     = 12'h003
-
     // --- Unprivileged Vector CSRs ---
     vstart_t as_vstart;  // VSTART   = 12'h008
     vxsat_t  as_vxsat;   // VXSAT    = 12'h009
@@ -2581,14 +2507,6 @@ package CSR_PROPS;
   // 各種csrに読み込む際のマスクを得る
   function automatic logic [XLEN-1:0] get_read_mask(input csr_name_e csr_name);
     unique case (csr_name)
-
-      // ----------------------------------------
-      // Unprivileged Floating-Point CSRs
-      // ----------------------------------------
-      // [2026-12-09] 各CSRの見え方(fflagsは5bit,frmは3bit,fcsrは8bit)でのマスク.
-      FFLAGS: return HAS_FPU ? 64'h1F : '0;
-      FRM:    return HAS_FPU ? 64'h07 : '0;
-      FCSR:   return HAS_FPU ? 64'hFF : '0;
 
       // ----------------------------------------
       // Unprivileged Vector CSRs
@@ -2805,14 +2723,6 @@ package CSR_PROPS;
   function automatic logic [XLEN-1:0] get_write_mask(input csr_name_e csr_name,
                                                      input logic [XLEN-1:0] original_val);
     unique case (csr_name)
-
-      // ----------------------------------------
-      // Unprivileged Floating-Point CSRs
-      // ----------------------------------------
-      // [2026-12-09] 各CSRの見え方でのマスク.
-      FFLAGS: return HAS_FPU ? 64'h1F : '0;
-      FRM:    return HAS_FPU ? 64'h07 : '0;
-      FCSR:   return HAS_FPU ? 64'hFF : '0;
 
       // ----------------------------------------
       // Unprivileged Vector CSRs

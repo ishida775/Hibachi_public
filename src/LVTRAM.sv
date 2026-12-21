@@ -202,6 +202,7 @@ module LVTRAM #(
                 .r_data(r_data_multiway[ram_read_port_idx][ram_write_port_idx]),
                 .w_en(w_en[ram_write_port_idx]),
                 .w_ram_idx(w_ram_idx[ram_write_port_idx]),
+                .w_mask('1),
                 .w_data(w_data[ram_write_port_idx])
             );
           end else begin : g_lutram

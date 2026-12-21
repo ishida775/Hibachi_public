@@ -30,10 +30,6 @@ COMMON_VFLAGS += -DFPGA_COMPILE -DVERILATOR_COMPILE
 ifeq ($(DEBUG),1)
 COMMON_VFLAGS += -DDEBUG_EN
 endif
-# FPUを省く場合は make NO_FPU=1 とする(NO_FPU).
-ifeq ($(NO_FPU),1)
-COMMON_VFLAGS += -DNO_FPU
-endif
 
 # 通常シミュレーション用
 VFLAGS = $(COMMON_VFLAGS)

@@ -154,6 +154,7 @@ module BTB
         .r_data(btb_r_bit_data[bank_idx]),
         .w_en(bank_w_en),
         .w_ram_idx(btb_inbank_idx_of(btb_w_ram_idx[0])),
+        .w_mask('1),
         .w_data(btb_w_bit_data[0])
     );
   end

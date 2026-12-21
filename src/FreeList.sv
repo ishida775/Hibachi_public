@@ -30,9 +30,6 @@ module FreeList
     // Renamerに渡す使用可能な物理レジスタ.
     output logic [$clog2(NUM_OF_PHYREGS)-1:0] available_prd[NUM_OF_FETCH],
 
-    // [2026-12-09] 各スロットが浮動小数点のレジスタ(タグ64..127)を欲しいか. available_prdはこれに従って選ぶ.
-    input logic prd_want_fp[NUM_OF_FETCH],
-
     // available_prdの内,使用したものがrenamerから伝達される.
     input logic prd_used[NUM_OF_FETCH],
 
@@ -52,11 +49,9 @@ module FreeList
 
 
   localparam int unsigned FL_SIZE = NUM_OF_PHYREGS;
-  // [2026-12-09] 空きを探す範囲(整数/浮動小数点のそれぞれ)の大きさとビット幅.
-  localparam int unsigned FL_IDX_WIDTH = $clog2(NUM_OF_INT_PHYREGS);
+  // 空きを探す範囲のビット幅.
+  localparam int unsigned FL_IDX_WIDTH = $clog2(FL_SIZE);
   localparam int unsigned SELECT_LEAF_COUNT = 1 << FL_IDX_WIDTH;
-  // 浮動小数点のレジスタの数(F/D拡張なしなら0).
-  localparam int unsigned NUM_OF_FP_PHYREGS = NUM_OF_PHYREGS - NUM_OF_INT_PHYREGS;
 
   // 各部分木で最小番号の空きを選び、番号順の長い加算チェーンを避ける。
   // 空きがない場合は、予約済みのp0を返す。
@@ -96,53 +91,22 @@ module FreeList
 
   // 初期化用のfl_initの作成
   // 初期状態で論理レジスタに割り当てた分を除き、p32以降を空きにする。
-  // [2026-12-09] 浮動小数点のレジスタは,f_iがp(NUM_OF_INT_PHYREGS+i)に対応する.
   always_comb begin
     for (int unsigned i = 0; i < FL_SIZE; i++) begin
-      if (i < NUM_OF_INT_LOGREGS) begin
-        fl_init[i] = 0;
-      end else if (i >= NUM_OF_INT_PHYREGS && i < NUM_OF_INT_PHYREGS + NUM_OF_INT_LOGREGS) begin
-        fl_init[i] = 0;
-      end else begin
-        fl_init[i] = 1;
-      end
+      fl_init[i] = (i >= NUM_OF_LOGREGS);
     end
   end
 
   // 小さい番号からNUM_OF_FETCH個を提示し、選んだ候補を次の探索から除く。
-  // [2026-12-09] 整数と浮動小数点で別々に探し,各スロットは自分の種類の候補を前から順に受け取る.
   always_comb begin
-    // 整数の空きの候補(p0は使わない).
+    // 空きの候補(p0は使わない).
     automatic logic [SELECT_LEAF_COUNT-1:0] candidates = '0;
-    // 浮動小数点の空きの候補(番号はNUM_OF_INT_PHYREGSを引いたもの).
-    automatic logic [SELECT_LEAF_COUNT-1:0] candidates_fp = '0;
-    // 整数/浮動小数点の候補の一覧.
-    automatic logic [FL_IDX_WIDTH-1:0] int_cand[NUM_OF_FETCH];
-    automatic logic [FL_IDX_WIDTH-1:0] fp_cand[NUM_OF_FETCH];
-    // 前のスロットが受け取った整数/浮動小数点の候補の数.
-    automatic int unsigned n_int = 0;
-    automatic int unsigned n_fp = 0;
-    available_prd = '{default: 0};
-    for (int unsigned i = 1; i < NUM_OF_INT_PHYREGS; i++) begin
+    for (int unsigned i = 1; i < FL_SIZE; i++) begin
       candidates[i] = fl[i];
     end
-    for (int unsigned i = 0; i < NUM_OF_FP_PHYREGS; i++) begin
-      candidates_fp[i] = fl[NUM_OF_INT_PHYREGS+i];
-    end
     for (int unsigned slot = 0; slot < NUM_OF_FETCH; slot++) begin
-      int_cand[slot] = first_available(candidates);
-      candidates[int_cand[slot]] = 0;
-      fp_cand[slot] = first_available(candidates_fp);
-      candidates_fp[fp_cand[slot]] = 0;
-    end
-    for (int unsigned slot = 0; slot < NUM_OF_FETCH; slot++) begin
-      if (HAS_FPU && prd_want_fp[slot]) begin
-        available_prd[slot] = ($clog2(NUM_OF_PHYREGS))'(NUM_OF_INT_PHYREGS + 32'(fp_cand[n_fp]));
-        n_fp++;
-      end else begin
-        available_prd[slot] = ($clog2(NUM_OF_PHYREGS))'(int_cand[n_int]);
-        n_int++;
-      end
+      available_prd[slot] = first_available(candidates);
+      candidates[available_prd[slot]] = 0;
     end
   end
 

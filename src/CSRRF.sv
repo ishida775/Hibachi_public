@@ -1,5 +1,6 @@
 `timescale 1ns / 1ps
 `include "HART_DEFS.svh"
+`include "MemoryLayout.svh"
 `include "COMMON_PARAMS.svh"
 `include "CSR_PROPS.svh"
 
@@ -12,6 +13,7 @@ module CSRRF
 (
     input logic clock,
     input logic reset,
+    input logic test_active,
 
     output csr_reg_u satp_out,
 
@@ -28,10 +30,7 @@ module CSRRF
     csr_clint_if.csr clint_port,
 
     output csr_reg_u mcycle,
-    output csr_reg_u minstret,
-
-    // [2026-12-09] 動的丸めモード(frm). FPRFとFpConvertがrm=DYNの命令で使う.
-    output logic [2:0] frm_out
+    output csr_reg_u minstret
 );
 
   // ------------------------------------------------------------------
@@ -99,8 +98,6 @@ module CSRRF
       50: return get_read_mask(MINSTRET) | get_read_mask(INSTRET);
       51: return get_read_mask(MCOUNTINHIBIT) | get_read_mask(SCOUNTINHIBIT);
       52: return get_read_mask(STIMECMP);
-      // [2026-12-09] fcsr(frm,fflags). F/D拡張なしなら持たない.
-      53: return HAS_FPU ? 64'hFF : '0;
       62: return get_read_mask(CSR_NONE);
       // 63はinternal_idxの既定値で,対応表に無いCSR(HPMCOUNTER3など)の読み書きが全てここに集まる.
       // それらの読み出しマスクは0でないものがあるので,全ビットを残す.
@@ -134,38 +131,10 @@ module CSRRF
       csr_regs[idx] = (csr_regs_raw[idx] & implemented_mask(idx)) |
           (csr_regs_init[idx] & ~implemented_mask(idx));
     end
-    // [2026-12-09] mstatus.SDはFS/VS/XSのどれかがDirtyなら1(FFとしては持たない).
+    // [2026-12-09] mstatus.SDはVS/XSのどれかがDirtyなら1(FFとしては持たない).
     csr_regs[internal_idx(MSTATUS)].as_mstatus.SD =
-        csr_regs[internal_idx(MSTATUS)].as_mstatus.FS == 2'b11 ||
         csr_regs[internal_idx(MSTATUS)].as_mstatus.VS == 2'b11 ||
         csr_regs[internal_idx(MSTATUS)].as_mstatus.XS == 2'b11;
-  end
-
-  // [2026-12-09] fflags/frm/fcsrは1つのエントリ(fcsrの並び)に持つので,名前ごとにビット位置を合わせる.
-  // エントリの値 => そのCSRの見え方.
-  function automatic logic [XLEN-1:0] fp_csr_view(input csr_name_e name, input logic [XLEN-1:0] raw);
-    case (name)
-      FFLAGS:  return XLEN'(raw[4:0]);
-      FRM:     return XLEN'(raw[7:5]);
-      default: return XLEN'(raw[7:0]);  // FCSR
-    endcase
-  endfunction
-  // そのCSRの見え方での値(書き込みマスク適用済み) => エントリの値.
-  function automatic logic [XLEN-1:0] fp_csr_store(input csr_name_e name, input logic [XLEN-1:0] old_raw,
-                                                   input logic [XLEN-1:0] val);
-    case (name)
-      FFLAGS:  return {old_raw[XLEN-1:5], val[4:0]};
-      FRM:     return {old_raw[XLEN-1:8], val[2:0], old_raw[4:0]};
-      default: return {old_raw[XLEN-1:8], val[7:0]};  // FCSR
-    endcase
-  endfunction
-  // 浮動小数点のCSRか.
-  function automatic logic is_fp_csr(input csr_name_e name);
-    return HAS_FPU && name inside {FFLAGS, FRM, FCSR};
-  endfunction
-
-  always_comb begin
-    frm_out = csr_regs[internal_idx(FCSR)][7:5];
   end
 
 `ifdef VERILATOR_COMPILE
@@ -222,13 +191,7 @@ module CSRRF
     old_csr_val = csr_regs[internal_idx(csru_port.write_req.csr_name)];
     new_csr_val = csru_port.write_req.data;
     write_mask = get_write_mask(csru_port.write_req.csr_name, csru_port.write_req.data);
-    if (is_fp_csr(csru_port.write_req.csr_name)) begin
-      // [2026-12-09] そのCSRの見え方でマスクしてから,エントリのビット位置に戻す.
-      new_masked_csr_val = fp_csr_store(csru_port.write_req.csr_name, old_csr_val,
-                                        new_csr_val & write_mask);
-    end else begin
-      new_masked_csr_val = (new_csr_val & write_mask) | (old_csr_val & ~write_mask);
-    end
+    new_masked_csr_val = (new_csr_val & write_mask) | (old_csr_val & ~write_mask);
   end
 
   // csr_unit
@@ -244,11 +207,6 @@ module CSRRF
           ) &
           csr_regs[internal_idx(csru_port.read_req.csr_name)]
       };
-      if (is_fp_csr(csru_port.read_req.csr_name)) begin
-        // [2026-12-09] エントリの値をそのCSRの見え方にする.
-        csru_port.read_res.data = fp_csr_view(csru_port.read_req.csr_name,
-                                              csr_regs[internal_idx(csru_port.read_req.csr_name)]);
-      end
     end
   end
 
@@ -276,8 +234,6 @@ module CSRRF
     renamer_port.stvec_rdata = get_read_mask(STVEC) & csr_regs[internal_idx(STVEC)];
     renamer_port.scounteren_rdata = get_read_mask(SCOUNTEREN) & csr_regs[internal_idx(SCOUNTEREN)];
     renamer_port.stimecmp_rdata = get_read_mask(STIMECMP) & csr_regs[internal_idx(STIMECMP)];
-    // [2026-12-09] コミット時の不正命令判定(rm=DYNでfrmが不正)に使う.
-    renamer_port.frm_rdata = csr_regs[internal_idx(FCSR)][7:5];
 
     renamer_port.pmpcfg_rdata[0] = get_read_mask(PMPCFG0) & csr_regs[internal_idx(PMPCFG0)];
     // renamer_port.pmpcfg_rdata[1] = get_read_mask(PMPCFG2) & csr_regs[internal_idx(PMPCFG2)];
@@ -369,6 +325,8 @@ module CSRRF
     if (reset) begin
       // 初期化.
       csr_regs_raw <= csr_regs_init;
+      if (test_active)
+        csr_regs_raw[internal_idx(MTVEC)].as_uint <= XLEN'(MemoryLayout::TEST_IMEM_BASE);
     end else begin
       // renamerからの書き込み.
       if (renamer_port.medeleg_w.en) begin
@@ -421,21 +379,6 @@ module CSRRF
       // csrunit からの書き込み.
       if (csru_port.write_req.valid) begin
         csr_regs_raw[internal_idx(csru_port.write_req.csr_name)] <= new_masked_csr_val;
-      end
-
-      // [2026-12-09] コミットした浮動小数点命令の例外フラグをfflagsへORする.
-      // CSR命令の書き込みはそのCSR命令のコミット時に行われ,CSR命令は必ず先頭(スロット0)でコミットするので,
-      // 同じサイクルにコミットした浮動小数点命令はCSR命令より新しい. よってCSR命令が書いた値にORする.
-      if (HAS_FPU && renamer_port.fflags_accrue != 0) begin
-        csr_regs_raw[internal_idx(FCSR)][4:0] <=
-            ((csru_port.write_req.valid && is_fp_csr(csru_port.write_req.csr_name)) ?
-                 new_masked_csr_val[4:0] : csr_regs[internal_idx(FCSR)][4:0]) | renamer_port.fflags_accrue;
-      end
-      // [2026-12-09] 浮動小数点の状態を変えたらmstatus.FSをDirtyにする.
-      // (他のmstatusの書き込みの後に書くので,FSのビットだけこちらが優先される)
-      if (HAS_FPU && (renamer_port.fs_set_dirty ||
-                      (csru_port.write_req.valid && is_fp_csr(csru_port.write_req.csr_name)))) begin
-        csr_regs_raw[internal_idx(MSTATUS)].as_mstatus.FS <= 2'b11;
       end
 
 

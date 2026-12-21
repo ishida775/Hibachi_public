@@ -1,17 +1,19 @@
 {
   "editor.formatOnSave": true,
   "verilog.linting.linter": "verilator",
-  "verilog.linting.verilator.arguments": "-Wno-DECLFILENAME --unroll-count 300 -DFPGA_COMPILE",
+  "verilog.linting.verilator.arguments": "-Wno-DECLFILENAME --unroll-count 300 -DASIC_COMPILE",
   "verilog.linting.verilator.includePath": [
     "src",
-    "common_modules"
+    "common_modules",
+    "ASIC/src"
   ],
   "verilog.languageServer.veribleVerilogLs.enabled": true,
   "verilog.languageServer.veribleVerilogLs.path": "/opt/verible/bin/verible-verilog-ls",
   "verilog.languageServer.veribleVerilogLs.arguments": "--rules=-parameter-name-style,-line-length",
   "verilog.project.enabled": true,
   "verilog.project.includeDirs": [
-    "src"
+    "src",
+    "ASIC/src"
   ],
   "verilog.project.exclude": [
     "**/.git/**",

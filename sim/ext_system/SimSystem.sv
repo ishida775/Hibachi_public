@@ -61,7 +61,8 @@ module SimSystem #(
       .clk_in(clock_in), .rstn_in(!reset_in), .cpu_rstn_in(!reset_in),
       .ext_mem_mode_in(1'b0), .ext_mem_en_in(host_read || host_write), .ext_we_in(host_write),
       .ext_addr_in('0), .ext_wdata_in({24'b0, host_byte}), .ext_rdata_out(host_status),
-      .cpu_status_out(link_req_data), .obs_out(link_req_valid),
+      .cpu_status_out(), .obs_out(), .ext_rdata_out_valid(),
+      .data_out(link_req_data), .data_out_valid(link_req_valid),
       .data_out_first(req_first), .data_clk_out(link_clk),
       .data_in(link_rsp_data), .data_in_valid(link_rsp_valid),
       .data_in_first(rsp_first), .data_clk_in(rsp_clk)
