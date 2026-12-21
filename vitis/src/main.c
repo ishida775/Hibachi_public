@@ -235,6 +235,15 @@ static void cpu_report(void)
                q & 255U, (q >> 8) & 255U, valid ? ld[(q >> 24) & 15U] : "-",
                valid ? store[q >> 28] : "-", (q >> 16) & 255U, (al >> 29) & 1U,
                (progress >> 18) & 1U, (al >> 30) & 1U, (progress >> 16) & 1U, (progress >> 17) & 1U);
+    u32 mmu = cpu_page(22);
+    if ((mmu >> 24) == 0xD2U) {
+        static const char *const walk[] = {"idle", "send2", "wait2", "send1", "wait1", "send0", "wait0", "?"};
+        xil_printf("hibachi: DTLB stall=%u flush=%u no_room=%u draining=%u PW=%s src=%s seen_since_commit dt_req=%u dt_res=%u dt_walk=%u pw_req=%u pw_res=%u\r\n",
+                   mmu & 1U, (mmu >> 1) & 1U, (mmu >> 2) & 1U, (mmu >> 3) & 1U,
+                   walk[(mmu >> 4) & 7U], !(mmu & 0x70U) ? "-" : ((mmu & 128U) ? "D" : "I"),
+                   (mmu >> 8) & 1U, (mmu >> 9) & 1U, (mmu >> 10) & 1U,
+                   (mmu >> 11) & 1U, (mmu >> 12) & 1U);
+    }
     u32 axi = cpu_page(21);
     if ((axi >> 24) == 0xC2U)
     {

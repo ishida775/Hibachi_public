@@ -7,8 +7,10 @@
 - [ディレクトリ構造](#ディレクトリ構造)
 - [xv6のコンパイル及び実行形式の変換方法](#xv6のコンパイル及び実行形式の変換方法)
 - [verilator上での実行方法](#verilator上での実行方法)
-- [yosysでの論理合成方法](#yosysでの論理合成方法)
+- [yosysでの論理合成・面積・クリティカルパスの測定方法](#yosysでの論理合成面積クリティカルパスの測定方法)
 - [kv260上での実行方法](#kv260上での実行方法)
+  - [最短手順](#最短手順)
+  - [FPGAの面積とクリティカルパスの確認](#fpgaの面積とクリティカルパスの確認)
 - [kv260でのqspiへの書き込み](#kv260でのqspiへの書き込み)
 - [ディレクトリ構造](#ディレクトリ構造)
 
@@ -159,33 +161,186 @@ $ make run
 $ make clean
 ```
 
-## yosysでの論理合成方法
-Yosysは`/opt/oss-cad-suite/bin/yosys`にあります。SystemVerilogの読み込みにはslangプラグインを使用します。
-リポジトリのルートから以下を実行してください。
+## yosysでの論理合成・面積・クリティカルパスの測定方法
+
+ASIC 構成（`ASIC_COMPILE`）を標準セルに割り当て、面積と、FF 間の組み合わせ回路の遅延を見積もります。
+FPGA での値は [Vivado のレポート](#fpgaの面積とクリティカルパスの確認)を見てください。
+
+### 準備
+
+- slang プラグイン入りの Yosys。[OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases) に含まれます。以下は `/opt/oss-cad-suite` に展開した場合の例です。
+- 標準セルの Liberty ファイル（`.lib`）。例: [Nangate45](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/tree/master/flow/platforms/nangate45/lib) の `NangateOpenCellLibrary_typical.lib`
+
+リポジトリのルートで、以降のコマンドと同じシェルから実行します。
 
 ```bash
-$ /opt/oss-cad-suite/bin/yosys -V
-$ cd analysis/scripts
-$ /opt/oss-cad-suite/bin/yosys -m slang -l synth.log -s synth.ys
+source /opt/oss-cad-suite/environment
+export LIB=/path/to/NangateOpenCellLibrary_typical.lib   # 絶対パスで指定
+export TOP=Multiplier      # 測定するモジュール。全体は soc_top
+export PERIOD_PS=2000      # 目標周期 [ps]
+export OUT=analysis/reports/$TOP
+mkdir -p "$OUT"
+make asic_filelist         # file.f と src/pdtable_rom.svh を生成
+yosys -m slang -p "help read_slang" | head   # プラグインの確認
 ```
 
-`rtl.f`に記載したソースを読み込み、`synth.ys`でトップモジュール`Top`の論理合成、統計表示、回路チェックを行います。
-`rtl.f`のソースパスは`/path/to/Hibachi/src/`以下の絶対パスで記載しているため、実行前に実際の配置場所に合わせて修正してください。
-FPGA 合成時は読み込みオプションに `-DFPGA_COMPILE` を指定してください。
+最初は `Multiplier`、`Divider`、`ALU`、`FPU` など小さいモジュールで試してください。`soc_top` は時間とメモリを多く使います。
+`Top` は interface のポートを持つため、全体を測るときは `soc_top` を指定します。
 
-実行ログは`analysis/scripts/synth.log`に保存され、合成が完了すると同じディレクトリに`synthesized.v`と`synthesized.json`が生成されます。論理合成には時間がかかる場合があります。
+### 面積
+
+階層を残して合成し、モジュールごとの面積を出します。
+
+```bash
+yosys -m slang -l "$OUT/area.log" -p "
+  read_slang --top $TOP --best-effort-hierarchy --blackboxed-module ram_1r1w_bram --blackboxed-module ram_1r1w_lutram -f file.f;
+  synth -top $TOP;
+  dfflibmap -liberty $LIB;
+  abc -liberty $LIB;
+  opt_clean;
+  tee -o $OUT/area.rpt stat -liberty $LIB;
+  check -mapped
+"
+grep -E "Chip area|is unknown" "$OUT/area.rpt"
+```
+
+- `Chip area for module` はモジュール単位、`Chip area for top module` は下位を含む合計です。単位は Liberty に従い、Nangate45 では µm² です。
+- NAND2 換算のゲート数は、合計を `NAND2_X1` の面積（Nangate45 では 0.798 µm²）で割って求めます。
+- `ram_1r1w_bram` と `ram_1r1w_lutram` は SRAM マクロに置き換える前提でブラックボックスにしています。`is unknown` と出るセルの面積は合計に**含まれません**。SRAM の面積はメモリコンパイラの値などを別に加えてください。
+- 配線、クロックツリー、配置密度の影響は含みません。
+
+### クリティカルパス
+
+階層をまたぐパスも見るため、平坦化してから ABC の `stime -p` で最長パスを表示します。
+
+```bash
+cat > "$OUT/abc.constr" <<'EOF'
+set_driving_cell BUF_X1
+set_load 10.0 [all_outputs]
+EOF
+yosys -m slang -l "$OUT/timing.log" -p "
+  read_slang --top $TOP --blackboxed-module ram_1r1w_bram --blackboxed-module ram_1r1w_lutram -f file.f;
+  synth -top $TOP -flatten;
+  dfflibmap -liberty $LIB;
+  abc -liberty $LIB -constr $OUT/abc.constr -D $PERIOD_PS;
+  opt_clean;
+  tee -o $OUT/timing_area.rpt stat -liberty $LIB;
+  write_verilog -noattr $OUT/netlist.v
+"
+grep -E "Delay *=|Path *[0-9]+ --" "$OUT/timing.log"
+```
+
+`BUF_X1` は Nangate45 のセル名です。別のライブラリでは、そのバッファ名に変えてください。
+
+- `Delay = ... ps` が最長パスの遅延、`Path` の行が始点から終点までのセルと累積遅延です。
+- ABC が見るのは **FF と FF の間の組み合わせ回路だけ**です。FF の clk-to-Q とセットアップ時間、クロックスキュー、配線遅延、SRAM のアクセス時間は入りません。
+  `1000000 / Delay[ps]` は周波数 [MHz] の楽観的な上限で、動作周波数の保証にはなりません。
+- 比較するときは、同じ Yosys の版、Liberty、`PERIOD_PS` を使ってください。`PERIOD_PS` を小さくすると、遅延を優先して面積が増えることがあります。
+
+FF の遅延とセットアップ時間も含める場合は、出力したネットリストを [OpenSTA](https://github.com/parallaxsw/OpenSTA) で解析します（別途インストールが必要です）。
+
+```bash
+cat > "$OUT/sta.tcl" <<'EOF'
+read_liberty $::env(LIB)
+read_verilog $::env(OUT)/netlist.v
+link_design $::env(TOP)
+# クロックのポート名は soc_top では clk_in、Multiplier などでは clock
+set clk [expr {$::env(TOP) eq "soc_top" ? "clk_in" : "clock"}]
+create_clock -name clk -period [expr {$::env(PERIOD_PS) / 1000.0}] [get_ports $clk]
+report_checks -path_delay max -format full_clock_expanded
+report_worst_slack -max
+report_tns
+EOF
+sta -exit "$OUT/sta.tcl" | tee "$OUT/sta.rpt"
+```
+
+Nangate45 の時間単位は ns です。最小周期の目安は `周期 − worst slack`、最大周波数はその逆数です。
+この設定で見るのは FF 間のパスです。入出力遅延を指定していないポートと、タイミング情報のない SRAM を通るパスは対象外で、配線遅延も含みません。
+
+`make clean` は `analysis/reports` を削除します。必要な結果は別の場所に保存してください。
 
 ## kv260上での実行方法
+### 最短手順
+
+用意するもの: KV260、USB ケーブル（JTAG / UART 用）、FAT32 の SD カード、Vivado / Vitis 2024.2。
+以下はすべてリポジトリのルートで実行します。`/tools/Xilinx` は実際のインストール先に読み替えてください。
+
+1. bitstream と PS ローダを作ります。初回はプロジェクトも作成します。
+   ```sh
+   source /tools/Xilinx/Vitis/2024.2/settings64.sh
+   make bitstream
+   ```
+2. OS のイメージを作り、SD カードのルートに `kernel.bin` という名前で置いて、KV260 に挿します。
+   ```sh
+   TIMEBASE=39999599 make linux_hex
+   cp test/linux/build/opensbi/platform/generic/firmware/fw_payload.bin /path/to/sdcard/kernel.bin
+   ```
+3. 別の端末で PS UART を開きます。ポート番号は `ls -l /dev/serial/by-id` で確認します。
+   ```sh
+   picocom -b 115200 --imap lfcrlf /dev/ttyUSB2
+   ```
+4. PL、PS の順に書き込みます。`hw_server` が起動済みなら最初の行は不要です。
+   ```sh
+   hw_server &
+   # ポート 3121 で待ち受けを始めてから実行
+   vivado -mode batch -source FPGA_EMU/scripts/install_pl.tcl &&
+       xsdb FPGA_EMU/scripts/ps_dram_initializer.tcl
+   ```
+
+PS UART に `loader done` に続いて、行頭が `hibachi| ` の出力が出れば、Hibachi が動いています。
+電源を切ると PL の内容は消えるので、手順 4 からやり直します。自動で起動させる場合は [QSPI への書き込み](#kv260でのqspiへの書き込み)を見てください。
+画面出力、USB 入力、手動での作成手順は以下で説明します。
+
+### FPGAの面積とクリティカルパスの確認
+
+`make bitstream` が成功すると、次のレポートができます。
+
+| 内容 | ファイル |
+|---|---|
+| タイミング | `vivado/build/timing.rpt` |
+| 使用リソース | `vivado/project_1/project_1.runs/impl_1/design_1_wrapper_utilization_placed.rpt` |
+
+```sh
+grep -A6 "Design Timing Summary" vivado/build/timing.rpt   # WNS / WHS
+grep -m1 -A12 "^Slack" vivado/build/timing.rpt              # 最も厳しいセットアップパス
+grep -E "^\| (CLB LUTs|CLB Registers|Block RAM Tile|URAM|DSPs) " \
+    vivado/project_1/project_1.runs/impl_1/design_1_wrapper_utilization_placed.rpt
+```
+
+`WNS` が 0 以上なら 40 MHz の制約を満たしています。最大周波数の目安は `1000 / (25 − WNS[ns])` MHz です。
+パスの `Source` と `Destination` が始点と終点、`Data Path Delay` の `logic` と `route` が論理と配線の内訳です。
+
+モジュールごとの面積と上位 10 本のパスは、配線済みのチェックポイントから出力します（約 2 分）。
+
+```sh
+mkdir -p analysis/reports
+cat > analysis/reports/fpga_report.tcl <<'EOF'
+open_checkpoint vivado/project_1/project_1.runs/impl_1/design_1_wrapper_routed.dcp
+report_timing -setup -max_paths 10 -file analysis/reports/fpga_timing.rpt
+report_utilization -hierarchical -hierarchical_depth 7 -file analysis/reports/fpga_area.rpt
+EOF
+vivado -mode batch -nolog -nojournal -source analysis/reports/fpga_report.tcl
+```
+
+2026-12-21 のビルドの測定例です（`xck26-sfvc784-2LV-c`、Vivado 2024.2、40 MHz、配置後のリソース、配線後のタイミング）。
+
+| LUT | FF | BRAM | URAM | DSP | WNS | WHS |
+|---:|---:|---:|---:|---:|---:|---:|
+| 101,027 (86.26%) | 47,247 (20.17%) | 135.5 (94.10%) | 64 (100%) | 4 (0.32%) | 1.427 ns | 0.010 ns |
+
+最長パスは D キャッシュ内（`mshr_info_reg` → `cb/cb_vd_read_data_reg`）で、遅延 23.293 ns のうち配線が 74% です。
+
 ### USB キーボード・マウス
 
 KV260 の USB-A 端子にキーボードとマウスを直接接続します。入力に Pmod 変換器や PC 側の入力パッドは不要です。
 Pmod のリセットスイッチを使う場合は起動時に離してください。PS UART は従来どおり起動ログの確認に使えます。
 
 - A53 のローダが USB0 の USB 2.0 ホストと基板上の USB5744 ハブを初期化し、HID Boot Protocol で入力を読みます。
+- PS 設定は KV260 の USB0 ULPI と USB3_0 (GT Lane2、Ref Clk1 26 MHz) を有効にします。HID の列挙は USB 2.0 側だけを使用します。XSDB の診断は `vivado/usb_init.log` に追記されます。
 - PS から PL へ EMIO の出力 63:32 でイベント、出力 19 で要求トグル、入力 12 で受理トグルを渡します。
   PL は既存の HID FIFO、MMIO `0x1000_3000`、割り込み 11 を使用します。
 - Hibachi Linux の `hibachi-hid` が有効なイメージでは従来の `/dev/input/event0` と `event1` を使用します。
-  既存の対応イメージはそのまま使用できます。未対応なら `TIMEBASE=17856964 make linux_hex` を実行し、
+  17.857 MHz 用イメージから移行するときは `TIMEBASE=39999599 make linux_hex` を実行し、
   `test/linux/build/opensbi/platform/generic/firmware/fw_payload.bin` を SD カードの `kernel.bin` にします。
 - 対象は Boot Keyboard と Boot Mouse です。キー押下・解放、相対移動、左右・中央ボタンに対応します。
   ホイール、追加の外付けハブ、独自 HID レポート、USB 入力の UART 文字変換は対象外です。
@@ -193,6 +348,18 @@ Pmod のリセットスイッチを使う場合は起動時に離してくださ
 下記手順で bitstream と PS ローダを両方更新してください。古いプロジェクトの USB0 設定も `make bitstream` 時に更新します。
 PS UART で `USB: KV260 hub ports=...`、`USB: keyboard slot=...`、`USB: mouse slot=...` の順に認識を確認できます（機器の順序は接続先に依存します）。
 認識しない場合はまずハブのログの有無を確認し、機器を直接挿し直してください。入力変換と PL の転送テストは `make -C sim usb_hid` です。
+
+### KV260 のクロックと命令キャッシュ
+
+PL0 は RPLL の 25 分周で、目標は 40 MHz です。Vivado の算出値は 39.999599 MHz です。
+`make bitstream` は既存のプロジェクトでも PL0 を更新します。配線後の WNS または WHS が負なら
+ビルドは失敗します。タイミングを満たしたときだけ `vivado/build/` に `hibachi.bit`、`psu_init.tcl`、`hibachi.xsa`、`timing.rpt` を出力します。
+失敗時は前回の出力が残るため、ビルド成功を確認してから書き込んでください。
+
+FPGA では命令キャッシュを 2 ウェイ、128 セット、32 バイトラインの 8 KiB にしています。
+アドレス変換が必要なフェッチは ITLB の応答をレジスタで受け、変換待ちバッファから物理アドレスで再発行します。
+このため ITLB ヒット時も追加のサイクルを要します。物理アドレスが既知の要求は直接キャッシュを参照します。
+`make -C sim icache_fault` で変換の成功、ページフォルト、後続のフェッチを確認できます。
 
 ### マクロ設定
 `FPGA_EMU/scripts/make_project.tcl` が `FPGA_COMPILE` を設定します。既存の Vivado プロジェクトでは `sources_1` と `sim_1` の `verilog_define` に `FPGA_COMPILE` を追加してください。
@@ -211,7 +378,7 @@ make bitstream
 `vitis/ws/platform` と `vitis/ws/app_component` を作り直すため、編集は `vitis/src` に保存してください。
 実機には新しい bitstream と `vitis/ws/app_component/build/app_component.elf` をセットで書き込みます。
 
-ビルド後は SD カードのルートに `kernel.bin` を用意して KV260 に挿します。前回と同じ Linux を調べる場合はそのまま使えます。
+ビルド後は SD カードのルートに `kernel.bin` を用意して KV260 に挿します。タイマ周波数が 39,999,599 Hz のイメージを使用します。
 
 端末1で PS UART を開きます。`/dev/ttyUSB2` は接続環境に合わせて変更してください。
 
@@ -335,7 +502,7 @@ $ wish test/linux/hid_input.tcl /dev/ttyUSB0
 ```
 KV260用のLinuxは,タイマの周波数をCPUのクロックに合わせてビルドしてください(`COMMON_PARAMS.svh`の`CLK_HZ`)。
 ```
-$ TIMEBASE=17856964 make linux_hex
+$ TIMEBASE=39999599 make linux_hex
 ```
 `test/linux/build/opensbi/platform/generic/firmware/fw_payload.bin`をSDカードに`kernel.bin`として置きます。
 
@@ -370,6 +537,3 @@ $ bootgen -arch zynqmp -image FPGA_EMU/scripts/qspi_boot.bif -o BOOT.BIN -w on
     - https://github.com/mit-pdos/xv6-riscv
 
 
-## ライセンス
-
-MIT

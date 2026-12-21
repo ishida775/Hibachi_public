@@ -847,7 +847,8 @@ module Top (
     if (cpu_reset) dbg_commit_cycles <= '0;
     else if (dbg_status[216])  /* AL の先頭でコミット判定が成立 */ dbg_commit_cycles <= dbg_commit_cycles + 1'b1;
   end
-  assign dbg_status[287:256] = {13'd0, res_to_lsu_from_dcache[0].valid,
+  logic [12:0] dbg_mmu;
+  assign dbg_status[287:256] = {dbg_mmu, res_to_lsu_from_dcache[0].valid,
       dbg_fence_block, stall_append_to_al, dbg_commit_cycles};
 
   // AL が空のままの停止を追う。最後の全体 flush 以降の ICache ポート0を観測。
@@ -1256,6 +1257,8 @@ module Top (
   // MMU
   // --------------------------------------------------------------------------
   MMU mmu (
+      .dbg_mmu(dbg_mmu),
+      .dbg_commit(dbg_status[216]),
       .clock(cpu_clock),
       .reset(cpu_reset),
       .itlb_port(itlb_port),

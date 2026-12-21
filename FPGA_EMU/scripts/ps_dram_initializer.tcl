@@ -14,10 +14,13 @@ after 500
 
 targets -set -nocase -filter {name =~ "PSU"}
 
-source [file join $root_dir vivado project_1 project_1.gen sources_1 bd design_1 ip design_1_zynq_ultra_ps_e_0_0 psu_init.tcl]
+source [file join $root_dir vivado build psu_init.tcl]
 
 source [file join $root_dir FPGA_EMU scripts usb_init.tcl]
-hibachi_psu_init
+set ::hibachi_usb_file [file join $root_dir vivado usb_init.log]
+hibachi_usb_log "=== [clock format [clock seconds]] ==="
+set usb_settings [hibachi_psu_init]
+hibachi_usb_status after_psu_init
 after 1000
 
 psu_ps_pl_isolation_removal
@@ -28,6 +31,8 @@ after 1000
 
 psu_post_config
 after 1000
+hibachi_finish_usb $usb_settings
+hibachi_usb_status after_post_config
 
 # A53 #0 を選ぶ。ここを1行で入力する
 targets -set -nocase -filter {name =~ "Cortex-A53 #0"}
@@ -53,5 +58,6 @@ if {[catch {dow $elf} msg opts]} {
     after 1000
     dow -bypass-cache-sync $elf
 }
+hibachi_usb_status before_loader
 con
 puts "A53: loader started. Check PS UART at 115200 baud."

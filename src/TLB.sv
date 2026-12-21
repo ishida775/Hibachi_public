@@ -70,6 +70,7 @@ module TLB
     input logic stall_req_out,
 
     // 次のサイクルで,このモジュールの上位モジュールが,このレイヤに対してreqを送ってこないようにする.
+    output logic [1:0] dbg_stall_reason,
     output logic stall_req_in,
 
     input logic flush_tlb
@@ -1262,6 +1263,7 @@ module TLB
       end
       // TODO: これtlb_stateで判定する必要ある？
       // なんでとめるんだっけ.
+      dbg_stall_reason = {tlb_state == TLB_WAITING_FLUSH, no_room};
       stall_req_in = (tlb_state == TLB_WAITING_FLUSH) || flush_tlb || no_room;
       // stall_req_in = no_room;
 

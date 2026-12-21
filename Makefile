@@ -96,8 +96,8 @@ clean_srt_gen_tools:
 
 clean_analysis:
 	rm -rf analysis/log analysis/reports
-	find analysis/scripts -type f \( -name '*.log' -o -name '*.json' -o -name '*_stat.txt' -o -name 'synthesized.v' -o -name 'iiq_synthesized.v' \) -delete
-	find analysis -type d -name __pycache__ -prune -exec rm -rf -- {} +
+	@if test -d analysis/scripts; then find analysis/scripts -type f \( -name '*.log' -o -name '*.json' -o -name '*_stat.txt' -o -name 'synthesized.v' -o -name 'iiq_synthesized.v' \) -delete; fi
+	@if test -d analysis; then find analysis -type d -name __pycache__ -prune -exec rm -rf -- {} +; fi
 
 clean_test:
 	rm -f test/fpu_test/vectors.txt
@@ -128,4 +128,6 @@ project:
 bitstream: project
 	$(VIVADO) -mode batch -source $(FPGA_SCRIPTS)/make_bitstream.tcl
 	$(VITIS) -s $(FPGA_SCRIPTS)/build_app.py
-	@test -s vitis/ws/app_component/build/app_component.elf
+	@test -s vitis/ws/app_component/build/app_component.elf && \
+	  test vitis/ws/app_component/build/app_component.elf -nt vivado/build/hibachi.xsa || \
+	  { echo "Vitis did not generate a new app_component.elf"; exit 1; }

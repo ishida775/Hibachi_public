@@ -254,6 +254,8 @@ always @(posedge clock_in) begin
         8,9,10,11,12,13,14,15: dbg_word <= dbg_snapshot[288 + 32*dbg_sync1[2:0] +: 32];
         // 16..21: ICache、MSHR 0/1、AXI 転送数、最終 ARADDR、AXI 状態
         16,17,18,19,20,21: dbg_word <= dbg_snapshot[544 + 32*dbg_sync1[2:0] +: 32];
+        // 22: DTLB と PageWalker。旧ローダ用のページ7の下位ビットは維持。
+        22: dbg_word <= {8'hD2, 11'd0, dbg_snapshot[287:275]};
         default: dbg_word <= 0;
     endcase
 end

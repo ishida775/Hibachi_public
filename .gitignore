@@ -7,6 +7,7 @@ sim/ext_system/desktop_run/
 sim/kernel.hex
 
 # Vivado の一時ファイル
+/vivado/usb_init.log
 vivado/**/*.runs/
 vivado/**/*.cache/
 vivado/**/*.hw/

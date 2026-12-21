@@ -334,7 +334,7 @@ module CacheSubsystem
       .req_out(req_from_icache),
       .res_in(res_to_icache),
       .req_to_tlb(itlb_port.req),
-      .res_from_tlb(itlb_port.res),
+      .tlb_response(itlb_port.res),
       .stall_req_to_tlb(itlb_port.stall_req_to_itlb),
       // icacheから出されるstall信号.
       .stall_req_in(stall_req_to_icache),
@@ -395,7 +395,7 @@ module CacheSubsystem
       .req_out(req_from_dcache),
       .res_in(res_to_dcache),
       .req_to_tlb(req_to_dtlb_dummy),
-      .res_from_tlb(res_from_dtlb_dummy),
+      .tlb_response(res_from_dtlb_dummy),
       .stall_req_to_tlb(stall_req_to_dtlb_dummy),
       // dcacheから出されるstall信号.
       .stall_req_in(stall_req_to_dcache),

@@ -33,7 +33,7 @@ fi
 ISA=rv64ima_zicsr_zifencei
 mkdir -p "$OUT/root"
 # [2026-12-19] mtime は1サイクルに1進むので, timebase-frequency はCPUのクロック周波数にする.
-#   既定はシミュレーション用の100MHz. KV260 では TIMEBASE=17856964 (COMMON_PARAMS の CLK_HZ) を指定する.
+#   既定はシミュレーション用の100MHz. KV260 では TIMEBASE=39999599 (COMMON_PARAMS の CLK_HZ) を指定する.
 : "${TIMEBASE:=100000000}"
 sed "s/timebase-frequency = <[0-9]*>;/timebase-frequency = <$TIMEBASE>;/" "$here/platform.dts" > "$OUT/platform.dts"
 grep -q "timebase-frequency = <$TIMEBASE>;" "$OUT/platform.dts" || { echo "timebase-frequency を置き換えられない" >&2; exit 1; }

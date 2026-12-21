@@ -136,7 +136,12 @@
 
 package COMMON_PARAMS;
 
+`ifdef FPGA_COMPILE
+  // KV260 PL0: RPLL / 25 (Vivado の ACT_FREQMHZ = 39.999599)
+  localparam int unsigned CLK_HZ = 39_999_599;
+`else
   localparam int unsigned CLK_HZ = 17_856_964;
+`endif
 
   // --------------------------------
   // 基礎設定
@@ -398,7 +403,7 @@ package COMMON_PARAMS;
   // DCacheのway数を4にするとエラー??
   // [2026-12-15] ASIC(外部リンク)でのミスの多さを減らすため 2->16 way (8倍, 64KB). セット数はVIPTの制約で増やせない.
   // pentium2,3が両方ともl1cacheが16KiBなのでそれと同じくらい
-  localparam int unsigned NUM_OF_ICACHE_WAYS = 4;
+  localparam int unsigned NUM_OF_ICACHE_WAYS = USE_EXT_LINK ? 4 : 2;
   localparam int unsigned NUM_OF_ICACHE_SETS = 128;
   localparam int unsigned ICACHE_CL_SIZE = 32;
   localparam int unsigned NUM_OF_ICACHE_MSHR = 2;

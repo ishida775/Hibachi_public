@@ -119,7 +119,7 @@ module Cache
 
     // tlbとの接続
     output tlb_req_t req_to_tlb[REQ_TO_TLB],
-    input tlb_res_t res_from_tlb[RES_FROM_TLB],
+    input tlb_res_t tlb_response[RES_FROM_TLB],
     input logic stall_req_to_tlb,
 
     // 次のサイクル立ち上がりで,上位レイヤから命令が送られて来ないようにする.
@@ -269,6 +269,24 @@ module Cache
 
   localparam int unsigned NUM_OF_CB_RW_REQ = NUM_OF_CB_READ_REQ + NUM_OF_CB_WRITE_REQ;
   localparam int unsigned NUM_OF_CB_ALLOCATE_REQ = 1;
+
+  // FPGA の ICache は翻訳結果を登録してから TMB の物理アドレス再発行経路へ渡す。
+  // 初回のタグ比較には変換結果を直接渡さない。物理アドレス付きの要求は従来通り。
+  tlb_res_t res_from_tlb[RES_FROM_TLB];
+  tlb_res_t tlb_bypass[RES_FROM_TLB];
+`ifdef FPGA_COMPILE
+  if (CACHE_CAT == 1) begin : g_register_itlb
+    always_ff @(posedge clock) begin
+      if (reset) res_from_tlb <= '{default: '0};
+      else res_from_tlb <= tlb_response;
+    end
+    assign tlb_bypass = '{default: '0};
+  end else
+`endif
+  begin : g_direct_translation
+    assign res_from_tlb = tlb_response;
+    assign tlb_bypass = tlb_response;
+  end
 
   // localparam int unsigned NUM_OF_TLB_PORT = NUM_OF_CB_READ_REQ + NUM_OF_CB_WRITE_REQ;
 
@@ -905,7 +923,7 @@ module Cache
       .reset(reset),
       .cb_port(cb_port),
       .req_to_tlb(req_to_tlb),
-      .res_from_tlb(res_from_tlb)
+      .res_from_tlb(tlb_bypass)
   );
 
 
@@ -1424,14 +1442,48 @@ module Cache
     logic [WBB_BANK_IDX_WIDTH-1:0] wbb_bank_idx;
   } req_out_stat_t;
 
+  // 候補をエントリ番号、次にライン内ブロック番号の順で並べる。
+  // 最下位の 1 を取り出すことで、全候補を通る直列のカウンタを避ける。
+  typedef logic [NUM_OF_MSHR*NUM_OF_DB_IN_CL-1:0] block_mask_t;
+  function automatic req_out_available_mshr_ents_t pick_block(input block_mask_t mask);
+    block_mask_t grant;
+    req_out_available_mshr_ents_t pick;
+    grant = mask & (~mask + 1'b1);
+    pick = '0;
+    pick.valid = |mask;
+    for (int b = 0; b < NUM_OF_MSHR; b++) begin
+      for (int d = 0; d < NUM_OF_DB_IN_CL; d++) begin
+        if (grant[b*NUM_OF_DB_IN_CL+d]) begin
+          pick.mshr_idx |= MSHR_IDX_WIDTH'(b);
+          pick.db_in_cl_idx |= DB_IN_CL_IDX_WIDTH'(d);
+        end
+      end
+    end
+    return pick;
+  endfunction
+
+  // 通常の追い出しと全無効化で書き戻し要求の形式を共通化する。
+  function automatic cache_req_t writeback_read(
+      input req_out_available_mshr_ents_t pick, input logic [PADDR_WIDTH-1:0] base);
+    cache_req_t r;
+    r = '0;
+    r.valid = pick.valid;
+    r.id = req_id_t'(pick.mshr_idx);
+    r.req_policy = DATA_BULK_SIZE == 8 ? READ_DOUBLE_WORD : READ_QUAD_WORD;
+    r.cb_req_type = READ_WRITE_BACK;
+    r.paddr_valid = 1;
+    r.addr_db_aligned = CACHE_ADDR_WIDTH'(base) + CACHE_ADDR_WIDTH'(pick.db_in_cl_idx) * DATA_BULK_SIZE;
+    return r;
+  endfunction
+
   req_out_stat_t req_out_stat[NUM_OF_REQ_OUT];
   req_out_stat_t req_out_stat_next[NUM_OF_REQ_OUT];
 
   always_comb begin
+    block_mask_t pending;
 
     // 
     automatic req_out_available_mshr_ents_t mshr_ents_to_req_out[NUM_OF_REQ_OUT] = '{default: 0};
-    automatic int unsigned mshr_before_req_pick_counter = 0;
     automatic int unsigned mshr_before_req_counter = 0;
     automatic logic [WBB_INBANK_IDX_WIDTH+WBB_BANK_IDX_WIDTH-1:0] wbb_idx = 0;
     automatic logic [WBB_BANK_IDX_WIDTH-1:0] wbb_bank_idx = 0;
@@ -1441,6 +1493,7 @@ module Cache
 
 
     // 初期化
+    pending = '0;
     req_out_from_mshr_next = '{default: 0};
     req_out_stat_next = '{default: 0};
 
@@ -1456,24 +1509,16 @@ module Cache
     if (!stall_req_out) begin
 
       // mshrの内,before_reqでリクエストを送るべきエントリをmshr_ents_to_req_outとしてリストアップする.
-      mshr_ents_to_req_out = '{default: 0};
-      mshr_before_req_pick_counter = 0;
-      mshr_before_req_counter = 0;
-
-
-      for (int unsigned i = 0; i < NUM_OF_MSHR; i++) begin
-        for (int unsigned j = 0; j < NUM_OF_DB_IN_CL; j++) begin
-          if(mshr_info[i].valid && mshr_info[i].state_per_db[j] == BEFORE_REQUEST && mshr_before_req_pick_counter <NUM_OF_REQ_OUT)begin
-            mshr_ents_to_req_out[mshr_before_req_pick_counter] = '{
-                valid: 1,
-                mshr_idx: MSHR_IDX_WIDTH'(i),
-                db_in_cl_idx: DB_IN_CL_IDX_WIDTH'(j)
-            };
-            mshr_before_req_pick_counter++;
-          end
+      begin
+        for (int b = 0; b < NUM_OF_MSHR; b++)
+          for (int d = 0; d < NUM_OF_DB_IN_CL; d++)
+            pending[b*NUM_OF_DB_IN_CL+d] = mshr_info[b].valid &&
+                mshr_info[b].state_per_db[d] == BEFORE_REQUEST;
+        for (int port = 0; port < NUM_OF_REQ_OUT; port++) begin
+          mshr_ents_to_req_out[port] = pick_block(pending);
+          pending &= pending - 1'b1;
         end
       end
-
 
       // wbbの内容を書き戻すreq_outを出す.
       // wbbからのリクエストをmshrからのリクエストより優先する.
@@ -2257,8 +2302,12 @@ module Cache
   logic req_in_valid_and_write_back_processing;
 
   always_comb begin
+    block_mask_t pending;
+    req_out_available_mshr_ents_t pick;
 
 
+    pending = '0;
+    pick = '0;
     tmb_free_fifo_new_tmb = '{default: 0};
     from_where = FROM_NONE;
 
@@ -2433,45 +2482,17 @@ module Cache
       // req_in,availqからの入力はset_idxがかぶらないようにする. 
       case (from_where)
         FROM_MSHR_WB: begin
-          read_req_to_cb_counter  = 0;
-          write_req_to_cb_counter = 0;
-          for (int unsigned mshr_idx = 0; mshr_idx < NUM_OF_MSHR; mshr_idx++) begin
-            for (
-                int unsigned db_in_cl_idx = 0; db_in_cl_idx < NUM_OF_DB_IN_CL; db_in_cl_idx++
-            ) begin
-              if (mshr_info[mshr_idx].valid) begin
-                if (mshr_info[mshr_idx].state_per_db[db_in_cl_idx] == BEFORE_WRITE_BACK && read_req_to_cb_counter<NUM_OF_CB_READ_REQ) begin
-                  // availqにwrite-back用のread命令を詰める.
-                  // write_backするときにはすでにpaddrのcb_infoは新しいpaddrに変更されているので、
-                  // paddr_cl_aligned_prevは用いない.その代わり,idにmshr_idxを入れて、そのidを用いてwbbでどのpaddrに対する
-                  // 書き戻しなのかを判断する.
-                  read_req_normal[read_req_to_cb_counter] = '{
-                      valid: 1,
-                      id: mshr_idx,  // IDにmshr_idx
-                      id_sub: 0,
-                      generation: 0,
-                      req_policy: DATA_BULK_SIZE == 8 ? READ_DOUBLE_WORD : READ_QUAD_WORD,
-                      cb_req_type: READ_WRITE_BACK,
-                      paddr_valid: 1,
-                      addr_db_aligned:
-                      mshr_info[mshr_idx].paddr_cl_aligned_prev
-                      +
-                      db_in_cl_idx
-                      *
-                      DATA_BULK_SIZE,
-                      byte_in_db_idx: 0,  // write_backはdw単位の為0.
-                      satp: 0,
-                      data: 0
-                  };
-                  // state_per_dbのアップデート.
-                  mshr_update_to_during_wb[read_req_to_cb_counter] = '{
-                      valid: 1,
-                      mshr_idx: MSHR_IDX_WIDTH'(mshr_idx),
-                      db_in_cl_idx: DB_IN_CL_IDX_WIDTH'(db_in_cl_idx)
-                  };
-                  read_req_to_cb_counter++;
-                end
-              end
+          for (int b = 0; b < NUM_OF_MSHR; b++)
+            for (int d = 0; d < NUM_OF_DB_IN_CL; d++)
+              pending[b*NUM_OF_DB_IN_CL+d] = mshr_info[b].valid &&
+                  mshr_info[b].state_per_db[d] == BEFORE_WRITE_BACK;
+          for (int port = 0; port < NUM_OF_CB_READ_REQ; port++) begin
+            pick = pick_block(pending);
+            pending &= pending - 1'b1;
+            if (pick.valid) begin
+              read_req_normal[port] = writeback_read(pick, mshr_info[pick.mshr_idx].paddr_cl_aligned_prev);
+              mshr_update_to_during_wb[port] = '{valid:1, mshr_idx:pick.mshr_idx,
+                                                db_in_cl_idx:pick.db_in_cl_idx};
             end
           end
         end
@@ -3181,10 +3202,10 @@ module Cache
 
 
   always_comb begin
+    block_mask_t pending;
+    req_out_available_mshr_ents_t pick;
     // この２つについては,fifoでないのでこの下でエントリ数を計算する.
     // 要するに,stateの決定に用いる値で,availqのエントリ数のように常に正しいものでは無い.
-
-    automatic int unsigned read_req_to_cb_counter = 0;
 
     automatic int unsigned delete_counter = 0;
     automatic logic has_written_back_all = 0;
@@ -3192,6 +3213,8 @@ module Cache
     automatic logic all_invalidate_entries_registered = 0;
 
     //
+    pending = '0;
+    pick = '0;
     cache_state_next = cache_state;
 
     ib_update_paddr = '{default: 0, state_per_db: BEFORE_WRITE_BACK};
@@ -3299,41 +3322,21 @@ module Cache
         end
       end
 
-      // cb_port.read_reqにwrite_backのリクエストを送る.
-
-      read_req_to_cb_counter = 0;
-      for (int unsigned ib_idx = 0; ib_idx < NUM_OF_MSHR; ib_idx++) begin
-        for (int unsigned db_in_cl_idx = 0; db_in_cl_idx < NUM_OF_DB_IN_CL; db_in_cl_idx++) begin
-          if (invalidate_buf[ib_idx].state_per_db[db_in_cl_idx] == BEFORE_WRITE_BACK && read_req_to_cb_counter < NUM_OF_CB_READ_REQ) begin
-            read_req_from_ib[read_req_to_cb_counter] = '{
-                valid: 1,
-                id:
-                ib_idx, // wbbとinvalidate_bufのidxは共通なので,res_to_wbbがどのwbbかを判別するのに使う.
-                id_sub: 0,
-                generation: 0,
-                req_policy: DATA_BULK_SIZE == 8 ? READ_DOUBLE_WORD : READ_QUAD_WORD,
-                cb_req_type: READ_WRITE_BACK,
-                paddr_valid: 1,
-                addr_db_aligned:
-                invalidate_buf[ib_idx].paddr_cl_aligned
-                +
-                db_in_cl_idx
-                *
-                DATA_BULK_SIZE,
-                byte_in_db_idx: 0,
-                satp: 0,
-                data: 0
-            };
-            ib_update_to_during_wb[read_req_to_cb_counter] = '{
-                valid: 1,
-                ib_idx: MSHR_IDX_WIDTH'(ib_idx),
-                db_in_cl_idx: DB_IN_CL_IDX_WIDTH'(db_in_cl_idx)
-            };
-            read_req_to_cb_counter++;
+      // 無効化時は同じ選択回路を IB に使い、読み出しと状態更新の番号を揃える。
+      begin
+        for (int b = 0; b < NUM_OF_MSHR; b++)
+          for (int d = 0; d < NUM_OF_DB_IN_CL; d++)
+            pending[b*NUM_OF_DB_IN_CL+d] = invalidate_buf[b].state_per_db[d] == BEFORE_WRITE_BACK;
+        for (int port = 0; port < NUM_OF_CB_READ_REQ; port++) begin
+          pick = pick_block(pending);
+          pending &= pending - 1'b1;
+          if (pick.valid) begin
+            read_req_from_ib[port] = writeback_read(pick, invalidate_buf[pick.mshr_idx].paddr_cl_aligned);
+            ib_update_to_during_wb[port] = '{valid:1, ib_idx:pick.mshr_idx,
+                                            db_in_cl_idx:pick.db_in_cl_idx};
           end
         end
       end
-
 
       // invalidate_bufのエントリで,全ての内容をwrite_backしたもの(BEFORE_REQUESTのもの)を削除
       begin

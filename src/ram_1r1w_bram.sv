@@ -28,33 +28,15 @@ module ram_1r1w_bram #(
   // RAM出力
   logic [RAM_WIDTH-1:0] r_data_tmp;
 
-  // バイパス判定用
-  logic r_en_prev;
-  logic [RAM_IDX_WIDTH-1:0] r_ram_idx_prev;
-  logic w_en_prev;
-  logic [RAM_IDX_WIDTH-1:0] w_ram_idx_prev;
+  // 衝突判定を読み出しアドレスの入力側で済ませる。読み出しを
+  // 休止したサイクルは、RAM 出力と同様に選択信号とデータを保持する。
+  logic bypass_q;
   logic [RAM_WIDTH-1:0] w_data_prev;
-
-  /*
-   * 同じサイクルに同じアドレスをread/writeした場合、
-   * 次サイクルの出力を新しい書き込みデータにする。
-   */
-  always_comb begin
-    if (r_en_prev && w_en_prev && (w_ram_idx_prev == r_ram_idx_prev)) begin
-      r_data = w_data_prev;
-    end else begin
-      r_data = r_data_tmp;
-    end
-  end
-
+  assign r_data = bypass_q ? w_data_prev : r_data_tmp;
   always_ff @(posedge clock) begin
-    // Keep bypass metadata with the held RAM output when no read is issued.
     if (r_en) begin
-      r_en_prev      <= 1'b1;
-      r_ram_idx_prev <= r_ram_idx;
-      w_en_prev      <= w_en;
-      w_ram_idx_prev <= w_ram_idx;
-      w_data_prev    <= w_data;
+      bypass_q <= w_en && (w_ram_idx == r_ram_idx);
+      w_data_prev <= w_data;
     end
   end
 

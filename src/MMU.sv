@@ -36,6 +36,8 @@ module MMU
 
     input req_gen_t generation,
 
+    output logic [12:0] dbg_mmu,
+    input logic dbg_commit,
     input logic flush_tlb
 );
 
@@ -129,9 +131,12 @@ module MMU
       .res_in(res_from_pw_to_itlb),
       .stall_req_out(stall_req_from_itlb),
       .flush_tlb(flush_tlb),
+      .dbg_stall_reason(),
       .stall_req_in(itlb_port.stall_req_to_itlb)
   );
 
+  logic [1:0] dbg_dtlb_reason;
+  logic [3:0] dbg_walk;
   // L1 DTLB
   TLB #(
       .NUM_OF_WAYS(NUM_OF_DTLB_WAYS),
@@ -149,6 +154,7 @@ module MMU
       .res_in(res_from_pw_to_dtlb),
       .stall_req_out(stall_req_from_dtlb),
       .flush_tlb(flush_tlb),
+      .dbg_stall_reason(dbg_dtlb_reason),
       .stall_req_in(dtlb_port.stall_req_to_dtlb)
   );
 
@@ -184,8 +190,30 @@ module MMU
       .res_from_dcache(res_from_dcache),
       .dcache_noroom(dcache_noroom),
       .generation(generation),
+      .dbg_walk(dbg_walk),
       .stall_out(stall_req_to_pw)
   );
+
+  // AL の進捗が止まった期間に一度でも通った要求・応答を保持する。
+  // 全命令の合計であり、特定の AL エントリのトレースではない。
+  logic [4:0] dbg_seen;
+  logic dbg_req, dbg_res;
+  always_comb begin
+    dbg_req = 0;
+    dbg_res = 0;
+    for (int i = 0; i < NUM_OF_REQ_TO_DTLB; i++) begin
+      dbg_req |= dtlb_port.req[i].valid;
+    end
+    for (int i = 0; i < NUM_OF_RES_FROM_DTLB; i++) begin
+      dbg_res |= dtlb_port.res[i].valid;
+    end
+  end
+  always_ff @(posedge clock) begin
+    if (reset || dbg_commit) dbg_seen <= '0;
+    else dbg_seen <= dbg_seen | {res_from_dcache.valid, req_to_dcache.valid,
+                                 req_from_dtlb_to_pw.valid, dbg_res, dbg_req};
+  end
+  assign dbg_mmu = {dbg_seen, dbg_walk, dbg_dtlb_reason, flush_tlb, dtlb_port.stall_req_to_dtlb};
 
   // itlb,dtlb => pw
   // 同じサイクルにreqを出すのは高々1つなので,validな方を渡す.

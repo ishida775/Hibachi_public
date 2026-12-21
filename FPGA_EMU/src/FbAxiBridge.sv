@@ -1,4 +1,7 @@
 `timescale 1ns / 1ps
+
+`include "HART_DEFS.svh"
+`include "COMMON_PARAMS.svh"
 // [2026-12-19] フレームバッファ(DN_FB)へのアクセスを,PSのDDRへのAXIアクセスに変換する(KV260).
 //
 //   LSU --req_to_fb--> FbAxiBridge --AXI(S_AXI_HP2_FPD)--> PS DDR <--DPDMA-- PSのDisplayPort
@@ -58,19 +61,19 @@ module FbAxiBridge
     pop = 0;
 
     // 共通の属性. 1beat(8B), INCR.
-    req_to_dram.awaddr  = axi_addr(cur.paddr);
-    req_to_dram.awsize  = 3'b011;
+    req_to_dram.awaddr = axi_addr(cur.paddr);
+    req_to_dram.awsize = 3'b011;
     req_to_dram.awburst = 2'b01;
-    req_to_dram.awprot  = 3'b001;
-    req_to_dram.wdata   = cur.data;
-    req_to_dram.wstrb   = cur.wstrb;
-    req_to_dram.wlast   = 1;
-    req_to_dram.araddr  = axi_addr(cur.paddr);
-    req_to_dram.arsize  = 3'b011;
+    req_to_dram.awprot = 3'b001;
+    req_to_dram.wdata = cur.data;
+    req_to_dram.wstrb = cur.wstrb;
+    req_to_dram.wlast = 1;
+    req_to_dram.araddr = axi_addr(cur.paddr);
+    req_to_dram.arsize = 3'b011;
     req_to_dram.arburst = 2'b01;
 
     case (state)
-      S_IDLE: pop = cnt != 0;
+      S_IDLE:  pop = cnt != 0;
       S_WRITE: begin
         req_to_dram.awvalid = !aw_done;
         req_to_dram.wvalid  = !w_done;

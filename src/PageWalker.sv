@@ -52,6 +52,7 @@ module PageWalker
 
     input req_gen_t generation,
 
+    output logic [3:0] dbg_walk,
     output logic stall_out
 );
 
@@ -118,6 +119,8 @@ module PageWalker
   } tlb_req_info_t;
 
   tlb_req_info_t tlb_req_info;
+  // 歩行中の要求元 (1: DTLB) と PTE 読み出し段階。アイドル時の要求元は無効。
+  assign dbg_walk = {state != IDLE && tlb_req_info.id_sub, state};
   tlb_req_info_t tlb_req_info_next;
 
   // cicularを避けるために必要.
