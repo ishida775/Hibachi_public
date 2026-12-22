@@ -19,21 +19,23 @@ module SimSystem #(
     // 0: VGAの読み出しを止める(切り分け用).
     parameter bit VGA_ENABLE = 1
 ) (
-    input logic clock_in,  // ASICのコアのクロック
-    input logic aclk,      // FPGA側のメモリ(AXI)のクロック
-    input logic pix_clk,   // VGAの画素クロック
+    input logic clock_in,     // ASICのコアのクロック
+    input logic aclk,         // FPGA側のメモリ(AXI)のクロック
+    input logic pix_clk,      // VGAの画素クロック
     input logic reset_in,
     input logic inv_dump_sig,
 
-    output logic [7:0] vga_r,
-    output logic [7:0] vga_g,
-    output logic [7:0] vga_b,
-    output logic       vga_hsync,
-    output logic       vga_vsync,
-    output logic       vga_de,
-    output logic       vga_underflow,
-    output logic [63:0] retired, l2_hits, l2_misses,
-    output logic       link_addr_error
+    output logic [ 7:0] vga_r,
+    output logic [ 7:0] vga_g,
+    output logic [ 7:0] vga_b,
+    output logic        vga_hsync,
+    output logic        vga_vsync,
+    output logic        vga_de,
+    output logic        vga_underflow,
+    output logic [63:0] retired,
+    l2_hits,
+    l2_misses,
+    output logic        link_addr_error
 );
   assign retired = asic.system_i.top.minstret;
   localparam int unsigned W = COMMON_PARAMS::EXT_LINK_WIDTH;
@@ -55,22 +57,40 @@ module SimSystem #(
   // soc_top の ext_* はピンの内側で FF に入るので、ステータスは要求の 2 サイクル後に
   // ext_rdata_out_valid と一緒に返る。受信は SimUart に任せ、送信バイトの表示はここで行う。
   SimUart host (
-      .clock(clock_in), .reset(reset_in),
-      .rx_data(host_byte), .rx_valid(host_write), .rx_ready(host_status[9]),
-      .tx_data(host_status[7:0]), .tx_valid(1'b0), .tx_ready(host_read)
+      .clock(clock_in),
+      .reset(reset_in),
+      .rx_data(host_byte),
+      .rx_valid(host_write),
+      .rx_ready(host_status[9]),
+      .tx_data(host_status[7:0]),
+      .tx_valid(1'b0),
+      .tx_ready(host_read)
   );
   import "DPI-C" function void print_char_verilator(input int ch);
   always_ff @(posedge clock_in)
-    if (!reset_in && host_rvalid && host_status[8]) print_char_verilator(32'(host_status[7:0]));
+    if (!reset_in && host_rvalid && host_status[8])
+      print_char_verilator(32'(host_status[7:0]));
   soc_top asic (
-      .clk_in(clock_in), .rstn_in(!reset_in), .cpu_rstn_in(!reset_in),
-      .ext_mem_mode_in(1'b0), .ext_mem_en_in(host_read || host_write), .ext_we_in(host_write),
-      .ext_addr_in('0), .ext_wdata_in({24'b0, host_byte}), .ext_rdata_out(host_status),
-      .cpu_status_out(), .obs_out(), .ext_rdata_out_valid(host_rvalid),
-      .data_out(link_req_data), .data_out_valid(link_req_valid),
-      .data_out_first(req_first), .data_clk_out(link_clk),
-      .data_in(link_rsp_data), .data_in_valid(link_rsp_valid),
-      .data_in_first(rsp_first), .data_clk_in(rsp_clk)
+      .clk_in(clock_in),
+      .rstn_in(!reset_in),
+      .cpu_rstn_in(!reset_in),
+      .ext_mem_mode_in(1'b0),
+      .ext_mem_en_in(host_read || host_write),
+      .ext_we_in(host_write),
+      .ext_addr_in('0),
+      .ext_wdata_in({24'b0, host_byte}),
+      .ext_rdata_out(host_status),
+      .cpu_status_out(),
+      .obs_out(),
+      .ext_rdata_out_valid(host_rvalid),
+      .data_out(link_req_data),
+      .data_out_valid(link_req_valid),
+      .data_out_first(req_first),
+      .data_clk_out(link_clk),
+      .data_in(link_rsp_data),
+      .data_in_valid(link_rsp_valid),
+      .data_in_first(rsp_first),
+      .data_clk_in(rsp_clk)
   );
 
   // ---- LinkTarget のAXI ----
@@ -95,7 +115,7 @@ module SimSystem #(
   logic hit_event, miss_event;
   always_ff @(posedge aclk) begin
     if (reset_in) begin
-      l2_hits <= 0;
+      l2_hits   <= 0;
       l2_misses <= 0;
     end else begin
       if (hit_event) l2_hits <= l2_hits + 1;
@@ -105,7 +125,10 @@ module SimSystem #(
   end
 
   LinkTarget #(
-      .W(W), .L2_LINES(L2_LINES), .L2_LATENCY(L2_LATENCY), .L2_ENABLE(L2_ENABLE),
+      .W(W),
+      .L2_LINES(L2_LINES),
+      .L2_LATENCY(L2_LATENCY),
+      .L2_ENABLE(L2_ENABLE),
       .FB_AXI_ADDR(FB_AXI_ADDR),
       .ASIC_DRAM_BASE(ALIAS_LIKE_MAINMEMORY ? 32'h0 : 32'h8000_0000),
       .DRAM_SIZE(ALIAS_LIKE_MAINMEMORY ? 64'h1_0000_0000 : 64'h0400_0000)
@@ -114,7 +137,9 @@ module SimSystem #(
       .link_clk(link_clk),
       .link_req_data(link_req_data),
       .link_req_valid(link_req_valid),
-      .link_req_first(req_first), .link_rsp_first(rsp_first), .link_rsp_clk(rsp_clk),
+      .link_req_first(req_first),
+      .link_rsp_first(rsp_first),
+      .link_rsp_clk(rsp_clk),
       .link_rsp_data(link_rsp_data),
       .link_rsp_valid(link_rsp_valid),
       .aclk(aclk),
@@ -155,7 +180,8 @@ module SimSystem #(
       .m_axi_rlast(m0_rlast),
       .m_axi_rvalid(m0_rvalid),
       .m_axi_rready(m0_rready),
-      .l2_hit(hit_event), .l2_miss(miss_event),
+      .l2_hit(hit_event),
+      .l2_miss(miss_event),
       .axi_error(axi_error),
       .addr_error(link_addr_error)
   );
@@ -253,7 +279,7 @@ module SimSystem #(
 
   AxiMemModel #(
       .LATENCY(MEM_LATENCY),
-      .ALIAS(ALIAS_LIKE_MAINMEMORY)
+      .ALIAS  (ALIAS_LIKE_MAINMEMORY)
   ) mem (
       .aclk(aclk),
       .arst(reset_in),
@@ -284,8 +310,13 @@ module SimSystem #(
       .s_axi_rready(s_rready)
   );
 
-  initial $display("[Memory] L2=%0d hit_cycles=%0d DRAM_cycles=%0d (aclk)",
-                   fpga.USE_L2, fpga.USE_L2 ? L2_LATENCY : 0, mem.RESPONSE_CYCLES);
+  initial
+    $display(
+        "[Memory] L2=%0d hit_cycles=%0d DRAM_cycles=%0d (aclk)",
+        fpga.USE_L2,
+        fpga.USE_L2 ? L2_LATENCY : 0,
+        mem.RESPONSE_CYCLES
+    );
 
   // ---- 監視: リンクに未処理の要求があるのに何も流れない状態が続いたら,内部状態を表示して止める ----
   longint unsigned idle_cycles;
@@ -299,21 +330,24 @@ module SimSystem #(
       idle_cycles <= idle_cycles + 1;
       if (idle_cycles == 2_000_000) begin
         $display("[SimSystem] link stalled for %0d cycles", idle_cycles);
-        $display("  ExtLink: ififo=%0d dfifo=%0d ost=%0d req_valid=%0d beats_left=%0d s_req_ready=%0d rsp_beats=%0d",
-                 asic.ext_link.ififo_cnt, asic.ext_link.dfifo_cnt, asic.ext_link.ost_cnt,
-                 link_req_valid, asic.ext_link.req_beats_left, asic.ext_link.s_req_ready,
-                 asic.ext_link.rsp_beats);
-        $display("  LinkTarget: state=%0d req_ready=%0d cmd_empty=%0d cmd_wfree=%0d rsp_empty=%0d rsp_wfree=%0d tx_left=%0d rx_cnt=%0d",
-                 fpga.state, asic.can_send, fpga.cmd_empty, fpga.cmd_wfree, fpga.rsp_empty,
-                 fpga.rsp_wfree, fpga.tx_left, fpga.rx_cnt);
-        $display("  AXI: awvalid=%0d awready=%0d wvalid=%0d wready=%0d bvalid=%0d bready=%0d m0_arvalid=%0d m0_arready=%0d m0_rvalid=%0d m0_rready=%0d",
-                 awvalid, awready, wvalid, wready, bvalid, bready, m0_arvalid, m0_arready,
-                 m0_rvalid, m0_rready);
-        $display("  Arbiter: ar_busy=%0d order_cnt=%0d m1_arvalid=%0d s_arvalid=%0d s_arready=%0d s_rvalid=%0d s_rready=%0d",
-                 arb.ar_busy, arb.order_cnt, m1_arvalid, s_arvalid, s_arready, s_rvalid, s_rready);
+        $display(
+            "  ExtLink: ififo=%0d dfifo=%0d ost=%0d req_valid=%0d beats_left=%0d s_req_ready=%0d rsp_beats=%0d",
+            asic.ext_link.ififo_cnt, asic.ext_link.dfifo_cnt, asic.ext_link.ost_cnt, link_req_valid,
+            asic.ext_link.req_beats_left, asic.ext_link.s_req_ready, asic.ext_link.rsp_beats);
+        $display(
+            "  LinkTarget: state=%0d req_ready=%0d cmd_empty=%0d cmd_wfree=%0d rsp_empty=%0d rsp_wfree=%0d tx_left=%0d rx_cnt=%0d",
+            fpga.state, asic.can_send, fpga.cmd_empty, fpga.cmd_wfree, fpga.rsp_empty,
+            fpga.rsp_wfree, fpga.tx_left, fpga.rx_cnt);
+        $display(
+            "  AXI: awvalid=%0d awready=%0d wvalid=%0d wready=%0d bvalid=%0d bready=%0d m0_arvalid=%0d m0_arready=%0d m0_rvalid=%0d m0_rready=%0d",
+            awvalid, awready, wvalid, wready, bvalid, bready, m0_arvalid, m0_arready, m0_rvalid,
+            m0_rready);
+        $display(
+            "  Arbiter: ar_busy=%0d order_cnt=%0d m1_arvalid=%0d s_arvalid=%0d s_arready=%0d s_rvalid=%0d s_rready=%0d",
+            arb.ar_busy, arb.order_cnt, m1_arvalid, s_arvalid, s_arready, s_rvalid, s_rready);
         $display("  Mem: awq=%0d bq=%0d r_active=%0d", mem.awq.size(), mem.bq.size(), mem.r_active);
-        $display("  VGA: fetching=%0d in_burst=%0d burst_cnt=%0d",
-                 vga.fetching, vga.in_burst, vga.burst_cnt);
+        $display("  VGA: fetching=%0d in_burst=%0d burst_cnt=%0d", vga.fetching, vga.in_burst,
+                 vga.burst_cnt);
         $finish;
       end
     end
@@ -325,19 +359,33 @@ module SimSystem #(
   localparam longint unsigned MON_INTERVAL = 2_000_000;
   longint unsigned mon_cnt;
   longint unsigned m_dwr32, m_dpromo, m_ipromo, m_pf;
-  longint unsigned m_req_busy, m_rsp_busy, m_dwr, m_drd_lead, m_drd_fol, m_ird_lead, m_ird_fol, m_mmio;
+  longint unsigned
+      m_req_busy, m_rsp_busy, m_dwr, m_drd_lead, m_drd_fol, m_ird_lead, m_ird_fol, m_mmio;
   always_ff @(posedge clock_in) begin
     if (reset_in) begin
       mon_cnt <= 0;
-      m_req_busy <= 0; m_rsp_busy <= 0; m_dwr <= 0; m_drd_lead <= 0; m_drd_fol <= 0;
-      m_ird_lead <= 0; m_ird_fol <= 0; m_mmio <= 0; m_dwr32 <= 0;
-      m_dpromo <= 0; m_ipromo <= 0; m_pf <= 0;
+      m_req_busy <= 0;
+      m_rsp_busy <= 0;
+      m_dwr <= 0;
+      m_drd_lead <= 0;
+      m_drd_fol <= 0;
+      m_ird_lead <= 0;
+      m_ird_fol <= 0;
+      m_mmio <= 0;
+      m_dwr32 <= 0;
+      m_dpromo <= 0;
+      m_ipromo <= 0;
+      m_pf <= 0;
     end else begin
       automatic logic dpop = asic.ext_link.dfifo_pop != 0;
       automatic logic dwr32 = asic.ext_link.dfifo_pop == 3'd4;
       automatic logic ipop = asic.ext_link.ififo_pop;
-      automatic logic fol = asic.ext_link.ost_push && asic.ext_link.ost_push_data.etype == asic.ext_link.E_FOL;
-      automatic logic promo = asic.ext_link.ost_push && asic.ext_link.ost_push_data.etype == asic.ext_link.E_PROMO;
+      automatic
+      logic
+      fol = asic.ext_link.ost_push && asic.ext_link.ost_push_data.etype == asic.ext_link.E_FOL;
+      automatic
+      logic
+      promo = asic.ext_link.ost_push && asic.ext_link.ost_push_data.etype == asic.ext_link.E_PROMO;
       mon_cnt <= mon_cnt + 1;
       m_req_busy <= m_req_busy + 64'(link_req_valid);
       m_rsp_busy <= m_rsp_busy + 64'(link_rsp_valid);
@@ -352,14 +400,25 @@ module SimSystem #(
       m_ird_fol <= m_ird_fol + 64'(ipop && fol);
       m_mmio <= m_mmio + 64'(asic.ext_link.mfifo_pop);
       if (mon_cnt % MON_INTERVAL == MON_INTERVAL - 1) begin
-        $display("[MON] cycle=%0d minstret=%0d priv=%0d al_head_pc=%h", mon_cnt + 1, asic.system_i.top.minstret,
-                 asic.system_i.top.priv_rval, asic.system_i.top.renamer.al_meta_heads[0].op_vaddr);
-        $display("[MON]   link req_busy=%0d%% rsp_busy=%0d%% | D wr8=%0d wr32=%0d rd_lead=%0d rd_fol=%0d | I lead=%0d fol=%0d | promo D=%0d I=%0d pf=%0d | mmio=%0d",
-                 m_req_busy * 100 / MON_INTERVAL, m_rsp_busy * 100 / MON_INTERVAL, m_dwr, m_dwr32, m_drd_lead,
-                 m_drd_fol, m_ird_lead, m_ird_fol, m_dpromo, m_ipromo, m_pf, m_mmio);
-        m_req_busy <= 0; m_rsp_busy <= 0; m_dwr <= 0; m_drd_lead <= 0; m_drd_fol <= 0;
-        m_ird_lead <= 0; m_ird_fol <= 0; m_mmio <= 0; m_dwr32 <= 0;
-        m_dpromo <= 0; m_ipromo <= 0; m_pf <= 0;
+        $display("[MON] cycle=%0d minstret=%0d priv=%0d al_head_pc=%h", mon_cnt + 1,
+                 asic.system_i.top.minstret, asic.system_i.top.priv_rval,
+                 asic.system_i.top.renamer.al_meta_heads[0].op_vaddr);
+        $display(
+            "[MON]   link req_busy=%0d%% rsp_busy=%0d%% | D wr8=%0d wr32=%0d rd_lead=%0d rd_fol=%0d | I lead=%0d fol=%0d | promo D=%0d I=%0d pf=%0d | mmio=%0d",
+            m_req_busy * 100 / MON_INTERVAL, m_rsp_busy * 100 / MON_INTERVAL, m_dwr, m_dwr32,
+            m_drd_lead, m_drd_fol, m_ird_lead, m_ird_fol, m_dpromo, m_ipromo, m_pf, m_mmio);
+        m_req_busy <= 0;
+        m_rsp_busy <= 0;
+        m_dwr <= 0;
+        m_drd_lead <= 0;
+        m_drd_fol <= 0;
+        m_ird_lead <= 0;
+        m_ird_fol <= 0;
+        m_mmio <= 0;
+        m_dwr32 <= 0;
+        m_dpromo <= 0;
+        m_ipromo <= 0;
+        m_pf <= 0;
       end
     end
   end
@@ -369,13 +428,17 @@ module SimSystem #(
   always_ff @(posedge aclk) begin
     if (wtrace_n < 200) begin
       if (awvalid && awready) begin
-        $display("[WTRACE] AW addr=%h len=%0d", fpga.m_axi_awaddr, awlen); wtrace_n++;
+        $display("[WTRACE] AW addr=%h len=%0d", fpga.m_axi_awaddr, awlen);
+        wtrace_n++;
       end
       if (wvalid && wready) begin
-        $display("[WTRACE] W  data=%h strb=%h last=%0d awq=%0d", fpga.m_axi_wdata, fpga.m_axi_wstrb, wlast, mem.awq.size()); wtrace_n++;
+        $display("[WTRACE] W  data=%h strb=%h last=%0d awq=%0d", fpga.m_axi_wdata,
+                 fpga.m_axi_wstrb, wlast, mem.awq.size());
+        wtrace_n++;
       end
       if (bvalid && bready) begin
-        $display("[WTRACE] B"); wtrace_n++;
+        $display("[WTRACE] B");
+        wtrace_n++;
       end
     end
   end

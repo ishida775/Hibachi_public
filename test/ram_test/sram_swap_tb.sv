@@ -16,9 +16,19 @@ module sram_swap_tb;
   logic [W-1:0] w_data = 0, r_data;
   logic [B-1:0] mask = 0;
 
-  ram_1r1w_bram #(.RAM_WIDTH(W), .RAM_DEPTH(D)) dut (
-      .clock(clock), .r_en(r_en), .r_ram_idx(r_idx), .r_data(r_data),
-      .w_en(w_en), .w_ram_idx(w_idx), .w_data(w_data), .w_mask(USE_MASKED ? mask : '1));
+  ram_1r1w_bram #(
+      .RAM_WIDTH(W),
+      .RAM_DEPTH(D)
+  ) dut (
+      .clock(clock),
+      .r_en(r_en),
+      .r_ram_idx(r_idx),
+      .r_data(r_data),
+      .w_en(w_en),
+      .w_ram_idx(w_idx),
+      .w_data(w_data),
+      .w_mask(USE_MASKED ? mask : '1)
+  );
 
   logic [W-1:0] model[D];
   logic [W-1:0] expected;
@@ -28,7 +38,7 @@ module sram_swap_tb;
     @(posedge clock);
     if (w_en) begin
       for (int unsigned i = 0; i < W; i++)
-        if (!USE_MASKED || mask[i/8]) model[w_idx][i] = w_data[i];
+      if (!USE_MASKED || mask[i/8]) model[w_idx][i] = w_data[i];
       if (r_en && r_idx == w_idx) collisions++;
     end
     if (r_en) expected = model[r_idx];
@@ -42,7 +52,10 @@ module sram_swap_tb;
     // 全アドレスを書いてから (同時に同じアドレスを読む), 全部読み返す.
     mask = '1;
     for (int unsigned a = 0; a < D; a++) begin
-      r_en = 1; w_en = 1; r_idx = A'(a); w_idx = A'(a);
+      r_en   = 1;
+      w_en   = 1;
+      r_idx  = A'(a);
+      w_idx  = A'(a);
       w_data = W'({$urandom, $urandom, $urandom, $urandom});
       tick();
     end
@@ -52,11 +65,11 @@ module sram_swap_tb;
       tick();
     end
     for (int unsigned n = 0; n < CHECKS; n++) begin
-      r_en = $urandom_range(3) != 0;
-      w_en = $urandom_range(3) != 0;
-      w_idx = A'($urandom_range(D-1, 0));
-      r_idx = $urandom_range(3) == 0 ? w_idx : A'($urandom_range(D-1, 0));
-      mask = B'($urandom);
+      r_en   = $urandom_range(3) != 0;
+      w_en   = $urandom_range(3) != 0;
+      w_idx  = A'($urandom_range(D - 1, 0));
+      r_idx  = $urandom_range(3) == 0 ? w_idx : A'($urandom_range(D - 1, 0));
+      mask   = B'($urandom);
       w_data = W'({$urandom, $urandom, $urandom, $urandom});
       tick();
     end

@@ -28,6 +28,9 @@ module ram_1r1w_bram #(
     input logic [    RAM_WIDTH-1:0] w_data,
     // 1 で対応する byte を更新。端数の上位ビットも最後のマスクに含む。
     input logic [(RAM_WIDTH+7)/8-1:0] w_mask
+    input logic [    RAM_WIDTH-1:0] w_data,
+    // 1 で対応する byte を更新。端数の上位ビットも最後のマスクに含む。
+    input logic [(RAM_WIDTH+7)/8-1:0] w_mask
 );
 
   localparam longint unsigned RAM_BITS = longint'(RAM_WIDTH) * RAM_DEPTH;
@@ -39,14 +42,22 @@ module ram_1r1w_bram #(
 
   localparam int unsigned BYTES = (RAM_WIDTH + 7) / 8;
   logic [BYTES-1:0] bypass_mask;
+  localparam int unsigned BYTES = (RAM_WIDTH + 7) / 8;
+  logic [BYTES-1:0] bypass_mask;
   logic [RAM_WIDTH-1:0] w_data_prev;
+
+  // 同一番地の同時読み書きは更新したバイトだけ転送し、読出し休止中は保持する。
 
   // 同一番地の同時読み書きは更新したバイトだけ転送し、読出し休止中は保持する。
   always_ff @(posedge clock) begin
     if (r_en) begin
       bypass_mask <= (w_en && w_ram_idx == r_ram_idx) ? w_mask : '0;
+      bypass_mask <= (w_en && w_ram_idx == r_ram_idx) ? w_mask : '0;
       w_data_prev <= w_data;
     end
+  end
+  for (genvar i = 0; i < RAM_WIDTH; i++) begin : g_bypass
+    assign r_data[i] = bypass_mask[i/8] ? w_data_prev[i] : r_data_tmp[i];
   end
   for (genvar i = 0; i < RAM_WIDTH; i++) begin : g_bypass
     assign r_data[i] = bypass_mask[i/8] ? w_data_prev[i] : r_data_tmp[i];
@@ -87,6 +98,30 @@ module ram_1r1w_bram #(
           );
         end
       end
+    end else
+`endif
+    begin : g_inferred
+      // FPGA の BRAM/URAM と ASIC のマクロ対象外の配列。
+      wire [BYTES*8-1:0] padded = (BYTES*8)'(w_data);
+      if (USE_URAM) begin : g_uram
+        (* ram_style = "ultra" *)
+        logic [BYTES*8-1:0] ram[0:RAM_DEPTH-1];
+        always_ff @(posedge clock) begin
+          if (r_en) r_data_tmp <= RAM_WIDTH'(ram[r_ram_idx]);
+          if (w_en) begin
+            for (int b = 0; b < BYTES; b++)
+              if (w_mask[b]) ram[w_ram_idx][8*b+:8] <= padded[8*b+:8];
+          end
+        end
+      end else begin : g_bram
+        (* ram_style = "block" *)
+        logic [BYTES*8-1:0] ram[0:RAM_DEPTH-1];
+        always_ff @(posedge clock) begin
+          if (r_en) r_data_tmp <= RAM_WIDTH'(ram[r_ram_idx]);
+          if (w_en) begin
+            for (int b = 0; b < BYTES; b++)
+              if (w_mask[b]) ram[w_ram_idx][8*b+:8] <= padded[8*b+:8];
+          end
     end else
 `endif
     begin : g_inferred

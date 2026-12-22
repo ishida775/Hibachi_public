@@ -23,6 +23,12 @@ module soc_top (
     // 追加ピン
     output logic [15:0] data_out,
     output logic        data_out_valid,
+    output logic [3:0] cpu_status_out,
+    output logic       obs_out,
+
+    // 追加ピン
+    output logic [15:0] data_out,
+    output logic        data_out_valid,
     output logic        data_out_first,
     output logic        data_clk_out,
 
@@ -33,10 +39,16 @@ module soc_top (
 
 
     output logic ext_rdata_out_valid
+    input logic data_clk_in,
+
+
+    output logic ext_rdata_out_valid
 
 );
   import COMMON_PARAMS::*;
   import HART_DEFS::*;
+
+
 
 
 
@@ -120,11 +132,30 @@ module soc_top (
       .ren(sample && !empty),
       .rdata({rsp_valid, rsp_first, rsp_data}),
       .rempty(empty)
+  wire sample = sample_en;
+  AsyncFifo #(
+      .WIDTH(18),
+      .DEPTH(8)
+  ) incoming (
+      .wclk(data_clk_in),
+      .wrst(link_reset),
+      .wen(data_in_valid || data_in[0]),
+      .wdata({data_in_valid, data_in_first, data_in}),
+      .wfull(full),
+      .wfree_cnt(),
+      .rclk(clk_in),
+      .rrst(link_reset),
+      .ren(sample && !empty),
+      .rdata({rsp_valid, rsp_first, rsp_data}),
+      .rempty(empty)
   );
 
   wire first = link_first;
   wire pending = link_valid;
+  wire first = link_first;
+  wire pending = link_valid;
   logic [15:0] credits;
+  assign can_send = !first || credits != 0;
   assign can_send = !first || credits != 0;
   wire take = pending && first && can_send;
   wire give = !empty && !rsp_valid;
@@ -141,13 +172,17 @@ module soc_top (
     else if (sample) accepted <= pending && can_send;
   end
   wire high_phase = link_clk;
+  wire high_phase = link_clk;
   wire valid = high_phase ? accepted : pending && can_send;
   always_ff @(posedge clk_in) begin
     if (link_reset) begin
       {data_clk_out, data_out_first, data_out_valid, data_out} <= '0;
+      {data_clk_out, data_out_first, data_out_valid, data_out} <= '0;
     end else begin
       data_clk_out <= high_phase;
       data_out_first <= valid && first;
+      data_out_valid <= valid;
+      data_out <= link_data;
       data_out_valid <= valid;
       data_out <= link_data;
     end
@@ -193,6 +228,15 @@ module soc_top (
       .ext_dev_req,
       .ext_dev_res,
       .ext_irq('0)
+      .rx_data,
+      .rx_valid,
+      .rx_ready,
+      .tx_data,
+      .tx_valid,
+      .tx_ready,
+      .ext_dev_req,
+      .ext_dev_res,
+      .ext_irq('0)
   );
 
   // STATUS survives CPU reset for the result readback phase.
@@ -212,7 +256,32 @@ module soc_top (
     end
     if (cpu_reset) cycles <= 0;
     else cycles <= cycles + 1'b1;
+
+  // STATUS survives CPU reset for the result readback phase.
+  localparam logic [PADDR_WIDTH-1:0] CYCLE_ADDR = 'h21000, STATUS_ADDR = 'h21004;
+  logic [31:0] cycles;
+  logic [15:0] divider;
+  assign obs_out = divider[15];
+  always_ff @(posedge clk_in) begin
+    if (!rstn_in) begin
+      divider <= 0;
+      cpu_status_out <= 0;
+    end else begin
+      divider <= divider + 1'b1;
+      if (test_mode && !cpu_reset && ext_dev_req.valid && ext_dev_req.is_write &&
+          ext_dev_req.paddr == STATUS_ADDR)
+        cpu_status_out <= ext_dev_req.data[3:0];
+    end
+    if (cpu_reset) cycles <= 0;
+    else cycles <= cycles + 1'b1;
     if (cpu_reset) ext_dev_res <= '0;
+    else begin
+      ext_dev_res.valid <= ext_dev_req.valid && !ext_dev_req.is_write;
+      ext_dev_res.id <= ext_dev_req.id;
+      ext_dev_res.data <= '0;
+      if (test_mode && ext_dev_req.paddr == CYCLE_ADDR) ext_dev_res.data <= 64'(cycles);
+      if (test_mode && ext_dev_req.paddr == STATUS_ADDR) ext_dev_res.data <= 64'(cpu_status_out);
+    end
     else begin
       ext_dev_res.valid <= ext_dev_req.valid && !ext_dev_req.is_write;
       ext_dev_res.id <= ext_dev_req.id;
@@ -251,6 +320,8 @@ module soc_top (
   always @(posedge data_clk_in)
     if (!link_reset && full && (data_in_valid || data_in[0]))
       $fatal(1, "Return FIFO overflow");
+    if (!link_reset && full && (data_in_valid || data_in[0]))
+      $fatal(1, "Return FIFO overflow");
 `endif
 
   mm_res128_t ext_link_res_to_icache;
@@ -270,6 +341,7 @@ module soc_top (
   ExtLink ext_link (
       .clock(cpu_clock),
       .reset(link_reset),
+      .reset(link_reset),
 
       .req_from_icache(mm_icache_port.req[0]),
       .res_to_icache  (ext_link_res_to_icache),
@@ -283,6 +355,14 @@ module soc_top (
       .res_to_mmio  (res_from_fb),
       .mmio_full    (fb_full),
 
+      .link_clk_out(link_clk),
+      .link_sample_out(sample_en),
+      .link_req_data_out(link_data),
+      .link_req_valid_out(link_valid),
+      .link_req_first_out(link_first),
+      .link_req_ready_in(can_send),
+      .link_rsp_first_in(rsp_first),
+      .link_rsp_data_in(rsp_data),
       .link_clk_out(link_clk),
       .link_sample_out(sample_en),
       .link_req_data_out(link_data),

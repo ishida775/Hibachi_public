@@ -151,6 +151,7 @@ module IntIssueQueue
           .w_en(iiq_data_w_en[iiq_data_bank_idx]),
           .w_ram_idx(iiq_data_w_idx[iiq_data_bank_idx]),
           .w_mask('1),
+          .w_mask('1),
           .w_data(iiq_data_w_data_bit[iiq_data_bank_idx])
       );
     end

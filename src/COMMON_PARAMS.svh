@@ -229,6 +229,8 @@ package COMMON_PARAMS;
 
   // 論理レジスタの数.
   localparam int unsigned NUM_OF_LOGREGS = 32;
+  // 論理レジスタの数.
+  localparam int unsigned NUM_OF_LOGREGS = 32;
   // 論理レジスタ番号のビット幅.
   localparam int unsigned LOGREG_IDX_WIDTH = $clog2(NUM_OF_LOGREGS);
 
@@ -344,12 +346,19 @@ package COMMON_PARAMS;
   // IQのwakeup,ALへの完了通知)を共有するか. どちらも1命令ずつ処理する低頻度のユニットなので,
   // 共有してもほとんど性能が落ちない. 同じサイクルに重なったら DIV > CSR の順に通し,
   // CSRは結果を保持して待つ(Top.svのmisc_ready_csr).
+  // [2026-12-12] DIV(乗算含む), CSR の結果で1本のフィードバック(=PRFの書き込みポート,
+  // IQのwakeup,ALへの完了通知)を共有するか. どちらも1命令ずつ処理する低頻度のユニットなので,
+  // 共有してもほとんど性能が落ちない. 同じサイクルに重なったら DIV > CSR の順に通し,
+  // CSRは結果を保持して待つ(Top.svのmisc_ready_csr).
   // NUM_OF_DIV_EXE == NUM_OF_CSR_EXE == 1 を前提にする.
   localparam bit SHARE_MISC_RESULT_PORT = 1;
   // フィードバックの並び: ALU, DIV, LD, ST, CSR.
   // SHARE_MISC_RESULT_PORT のときは ALU, DIV(=CSR), LD, ST.
+  // フィードバックの並び: ALU, DIV, LD, ST, CSR.
+  // SHARE_MISC_RESULT_PORT のときは ALU, DIV(=CSR), LD, ST.
   localparam int unsigned NUM_OF_RESULT_FEEDBACKS = SHARE_MISC_RESULT_PORT
           ? NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE
+          : NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE + NUM_OF_CSR_EXE;
           : NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE + NUM_OF_CSR_EXE;
   // 各実行ユニットのフィードバックの先頭番号.
   localparam int unsigned FB_DIV_BASE = NUM_OF_ARI_EXE;

@@ -289,8 +289,10 @@ module INTPRF
       .reset(reset),
       .r_en(phyreg_r_en),
       .r_ram_idx(phyreg_r_ram_idx),
+      .r_ram_idx(phyreg_r_ram_idx),
       .r_data(phyreg_r_data),
       .w_en(phyreg_w_en),
+      .w_ram_idx(phyreg_w_ram_idx),
       .w_ram_idx(phyreg_w_ram_idx),
       .w_data(phyreg_w_data)
   );
@@ -478,6 +480,7 @@ module INTPRF
           rd: op_in_st_amo_prev[i].rd,
           rs1_val: forward_val(op_in_st_amo_prev[i].rs1_exist, op_in_st_amo_prev[i].rs1, phyreg_r_data[ST_AMO_PORT_BASE+i*2], bypass_ari_now, bypass_ari_prev),
           rs2_val: forward_val(op_in_st_amo_prev[i].rs2_exist, op_in_st_amo_prev[i].rs2, phyreg_r_data[ST_AMO_PORT_BASE+i*2+1], bypass_ari_now, bypass_ari_prev),
+          rs2_val: forward_val(op_in_st_amo_prev[i].rs2_exist, op_in_st_amo_prev[i].rs2, phyreg_r_data[ST_AMO_PORT_BASE+i*2+1], bypass_ari_now, bypass_ari_prev),
           imm: op_in_st_amo_prev[i].imm,
           al_idx: op_in_st_amo_prev[i].al_idx,
           actual_taken: 0,
@@ -556,6 +559,7 @@ module INTPRF
   // -------------------------------------------------
   always_comb begin
     for (int unsigned i = 0; i < NUM_OF_RESULT_FEEDBACKS; i++) begin
+      if (op_feedback[i].valid && op_feedback[i].rd_exist && op_feedback[i].rd != 0) begin
       if (op_feedback[i].valid && op_feedback[i].rd_exist && op_feedback[i].rd != 0) begin
         phyreg_w_en[i] = 1;
         phyreg_w_ram_idx[i] = op_feedback[i].rd;
