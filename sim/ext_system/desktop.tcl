@@ -15,18 +15,13 @@ pack .status -fill x
 entry .input -state disabled
 pack .input -fill x
 
-set app 2
+# 1行送るごとに,Linux が画面を1枚描いてハッシュを返す. 画面の配置は Linux (gui.c) だけが知っている.
+#   :N 画面の切り替え  @x,y クリック  それ以外は表示中の画面への入力
 proc sendLine {line} {
-    global pipe status app
+    global pipe status
     if {$line eq "" || [.input cget -state] ne "normal"} return
-    if {![regexp {^[ -~]{1,39}$} $line]} {
-        set status "Use 1 to 39 printable ASCII characters."
-        return
-    }
-    if {[regexp {^[0-3]$} $line]} {
-        set app $line
-    } elseif {$app != 3} {
-        set status "Open Notes to enter text."
+    if {![regexp {^[ -~]{1,119}$} $line]} {
+        set status "Use 1 to 119 printable ASCII characters."
         return
     }
     puts $pipe $line
@@ -35,20 +30,10 @@ proc sendLine {line} {
     set status "Waiting for Linux to redraw..."
 }
 
-proc click {x y} {
-    global app
-    if {$y >= 412 && $y < 450 && $x >= 92 && $x < 548 && ($x-92)%114 < 110} {
-        sendLine [expr {($x-92)/114}]
-    } elseif {$app == 1 && $x >= 68 && $x < 305 && $y >= 190 && $y < 280} {
-        sendLine [lindex {2 3 0} [expr {($y-190)/30}]]
-    } elseif {$app != 0 && $x >= 306 && $x < 380 && $y >= 94 && $y < 118} {
-        sendLine 0
-    }
-}
-bind .screen <Button-1> {click %x %y}
+bind .screen <Button-1> {sendLine "@%x,%y"}
 bind .input <Return> {sendLine [.input get]}
-foreach key {0 1 2 3} {
-    bind . <Control-Key-$key> "sendLine $key; break"
+foreach key {0 1 2 3 4 5 6} {
+    bind . <Control-Key-$key> "sendLine :$key; break"
 }
 
 set lastFrame {}
@@ -60,7 +45,7 @@ proc updateFrame {} {
         if {$stamp ne $lastFrame} {
             vga read gui.ppm -format ppm
             set lastFrame $stamp
-            set status "Click the dock or use Ctrl+0..3. Notes: type below and press Enter."
+            set status "Click the dock or use Ctrl+0..6. Notes / Terminal / Games: type below and press Enter."
             .input configure -state normal
             focus .input
         }

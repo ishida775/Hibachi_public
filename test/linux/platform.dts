@@ -23,7 +23,7 @@
             device_type = "cpu";
             reg = <0>;
             status = "okay";
-            /* C 拡張は無い. [2026-12-15] FPU も無い (COMMON_PARAMS の HAS_FPU=0). */
+            /* C 拡張と F/D 拡張は無い. */
             riscv,isa = "rv64ima_zicntr_zicsr_zifencei";
             riscv,isa-base = "rv64i";
             riscv,isa-extensions = "i", "m", "a",

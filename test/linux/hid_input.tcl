@@ -107,10 +107,24 @@ proc hid::open_port {argv} {
 
 # ---------------- キーボード ----------------
 # X11 (evdev) のキーコードは Linux の KEY_* + 8.
+# 押し続けたときの X の自動リピートは「離す,押す」の組で届く. ゲームで押したままと連打を区別できるように,
+# 離したことは少し待ってから送り,その間にまた押されたらリピート (2) として送る.
 proc hid::on_key {keycode v} {
+    variable release
     set code [expr {$keycode - 8}]
     if {$code <= 0 || $code > 0x2ff} return
-    send [key_packet $code $v]
+    if {[info exists release($code)]} {
+        after cancel $release($code)
+        unset release($code)
+        if {$v} { send [key_packet $code 2]; return }
+    }
+    if {$v} { send [key_packet $code 1]; return }
+    set release($code) [after 15 [list hid::key_up $code]]
+}
+proc hid::key_up {code} {
+    variable release
+    unset -nocomplain release($code)
+    send [key_packet $code 0]
 }
 
 # ---------------- マウス ----------------
@@ -159,7 +173,7 @@ proc hid::build_ui {what} {
     canvas .pad -width 640 -height 480 -background black -highlightthickness 2 \
         -highlightcolor "#4fe0b0" -highlightbackground "#555555" -cursor crosshair -takefocus 1
     .pad create text 320 240 -fill "#888888" -justify center \
-        -text "クリックするとキーボード/マウスを Hibachi へ送ります\n(枠が緑のときキーボードが有効)\nCtrl+0..3: 画面切り替え  Esc: 壁紙"
+        -text "クリックするとキーボード/マウスを Hibachi へ送ります\n(枠が緑のときキーボードが有効)\nCtrl+0..6: アプリを開く  Esc: 手前のウィンドウをしまう"
     label .status -anchor w -text "接続: $what"
     frame .line
     label .line.l -text "コンソールへ送る:"

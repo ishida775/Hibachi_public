@@ -24,6 +24,8 @@ static const int kWidth = 640;
 static const int kHeight = 480;
 
 static bool userspace_reached = false;
+// ベアメタルのベンチマーク (test/coremark) が終わったら止める.
+static bool bench_exit = false;
 static bool fb_written = false;
 static bool fb_failed = false;
 static bool gui_start = false;
@@ -37,6 +39,7 @@ extern "C" void print_char_verilator(int ch) {
     std::putchar(c);
     if (c == '\n') {
         if (line.find("HIBACHI Linux userspace reached") != std::string::npos) userspace_reached = true;
+        if (line.rfind("COREMARK_EXIT", 0) == 0) bench_exit = true;
         if (line.find("HIBACHI framebuffer pattern written") != std::string::npos) fb_written = true;
         if (line.find("HIBACHI framebuffer FAILED") != std::string::npos) fb_failed = true;
         if (line.find("HIBACHI GUI start") != std::string::npos) gui_start = true;
@@ -233,6 +236,7 @@ int main(int argc, char **argv) {
                          (unsigned long long)console_pixels);
         }
         if (desktop && gui_checked && gui_drawn && frames_after_gui == 0) gui_checked = false;
+        if (bench_exit) break;
         if (userspace_reached && (fb_checked || fb_failed || gui_failed ||
             (gui_checked && (!desktop || input_done || gui_hash != gui_hash_expected)))) break;
         if (core_cycles >= next_report) {

@@ -51,17 +51,23 @@ module SimSystem #(
 
   logic [31:0] host_status;
   logic [7:0] host_byte;
-  logic host_write, host_read;
+  logic host_write, host_read, host_rvalid;
+  // soc_top の ext_* はピンの内側で FF に入るので、ステータスは要求の 2 サイクル後に
+  // ext_rdata_out_valid と一緒に返る。受信は SimUart に任せ、送信バイトの表示はここで行う。
   SimUart host (
       .clock(clock_in), .reset(reset_in),
       .rx_data(host_byte), .rx_valid(host_write), .rx_ready(host_status[9]),
-      .tx_data(host_status[7:0]), .tx_valid(host_status[8]), .tx_ready(host_read)
+      .tx_data(host_status[7:0]), .tx_valid(1'b0), .tx_ready(host_read)
   );
+  import "DPI-C" function void print_char_verilator(input int ch);
+  always_ff @(posedge clock_in)
+    if (!reset_in && host_rvalid && host_status[8]) print_char_verilator(32'(host_status[7:0]));
   soc_top asic (
       .clk_in(clock_in), .rstn_in(!reset_in), .cpu_rstn_in(!reset_in),
       .ext_mem_mode_in(1'b0), .ext_mem_en_in(host_read || host_write), .ext_we_in(host_write),
       .ext_addr_in('0), .ext_wdata_in({24'b0, host_byte}), .ext_rdata_out(host_status),
-      .cpu_status_out(link_req_data), .obs_out(link_req_valid),
+      .cpu_status_out(), .obs_out(), .ext_rdata_out_valid(host_rvalid),
+      .data_out(link_req_data), .data_out_valid(link_req_valid),
       .data_out_first(req_first), .data_clk_out(link_clk),
       .data_in(link_rsp_data), .data_in_valid(link_rsp_valid),
       .data_in_first(rsp_first), .data_clk_in(rsp_clk)

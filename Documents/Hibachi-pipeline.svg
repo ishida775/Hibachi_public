@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1060" viewBox="0 0 1920 1060" role="img" aria-labelledby="title desc">
+<title id="title">Hibachi ASIC パイプラインとメモリ経路</title>
+<desc id="desc">左から右へ S1 から S9。各段の下部に保持する信号を示す。結果は S5 の Active List と S7 の物理レジスタへ戻る。</desc>
+<defs>
+<marker id="m0" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" fill="#142e47"/></marker>
+<marker id="m1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" fill="#175597"/></marker>
+<marker id="m2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" fill="#00786e"/></marker>
+<marker id="m3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" fill="#ad4624"/></marker>
+<marker id="m4" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" fill="#48617a"/></marker>
+</defs><g font-family="Noto Sans CJK JP, sans-serif">
+<rect x="0" y="0" width="1920" height="1060" rx="0" fill="#f4f7fb" stroke="none" stroke-width="1.5"/>
+<rect x="0" y="0" width="1920" height="102" rx="0" fill="#142e47" stroke="none" stroke-width="1.5"/>
+<text x="34" y="47" text-anchor="start" font-size="32" font-weight="700" fill="white">Hibachi   /   ASIC パイプライン</text>
+<text x="36" y="80" text-anchor="start" font-size="18" font-weight="400" fill="#cae1f5">RV64IMA     •     2 命令フェッチ     •     OoO 発行     •     最大 2 命令を順序通りにコミット</text>
+<rect x="1090" y="46" width="22" height="6" rx="2" fill="#9bccff" stroke="none" stroke-width="1.5"/>
+<text x="1122" y="56" text-anchor="start" font-size="17" font-weight="700" fill="#9bccff">FF・同期 RAM</text>
+<rect x="1290" y="46" width="22" height="6" rx="2" fill="#80eadb" stroke="none" stroke-width="1.5"/>
+<text x="1322" y="56" text-anchor="start" font-size="17" font-weight="700" fill="#80eadb">メモリ経路</text>
+<rect x="1475" y="46" width="22" height="6" rx="2" fill="#ffb38f" stroke="none" stroke-width="1.5"/>
+<text x="1507" y="56" text-anchor="start" font-size="17" font-weight="700" fill="#ffb38f">制御・早期通知</text>
+<rect x="1700" y="46" width="22" height="6" rx="2" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="1732" y="56" text-anchor="start" font-size="17" font-weight="700" fill="white">命令の流れ</text>
+<path d="M960 246 V144 H120 V246" stroke="#ad4624" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m3)"/>
+<text x="540" y="134" text-anchor="middle" font-size="17" font-weight="700" fill="#ad4624">PC 再指定   ←   Renamer の全体 flush ／ 分岐修正 ／ Decoder ／ IFQ</text>
+<path d="M1590 246 V144 H1000 V246" stroke="#ad4624" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m3)"/>
+<text x="1295" y="134" text-anchor="middle" font-size="17" font-weight="700" fill="#ad4624">分岐結果   result_op_ari → Renamer</text>
+<path d="M1800 246 V192 H1170 V246" stroke="#ad4624" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m3)"/>
+<text x="1310" y="182" text-anchor="middle" font-size="17" font-weight="700" fill="#ad4624">result_op → result_feedback_rd   ｜   IIQ の busy 解除</text>
+<text x="173" y="222" text-anchor="start" font-size="19" font-weight="700" fill="#142e47">01    命令経路     /     Top.sv の段番号。下段は各段で保持する主な値。</text>
+<rect x="29" y="246" width="182" height="247" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="120" y="275" text-anchor="middle" font-size="18" font-weight="700" fill="#175597">S1</text>
+<text x="120" y="309" text-anchor="middle" font-size="20" font-weight="700" fill="#142e47">PC 生成</text>
+<text x="120" y="340" text-anchor="middle" font-size="18" font-weight="700" fill="#142e47">pcgen</text>
+<text x="120" y="368" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">次の PC を選択</text>
+<text x="120" y="391" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">MicroBTB 予測</text>
+<rect x="33" y="404" width="174" height="85" rx="7" fill="#175597" stroke="none" stroke-width="1.5"/>
+<text x="120" y="426" text-anchor="middle" font-size="15" font-weight="700" fill="#cae6ff">FF</text>
+<text x="120" y="452" text-anchor="middle" font-size="18" font-weight="700" fill="white">pc_out</text>
+<text x="120" y="477" text-anchor="middle" font-size="15" font-weight="400" fill="white">PC ＋ fetch_id</text>
+<path d="M211 345 h28" stroke="#142e47" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m0)"/>
+<rect x="239" y="246" width="182" height="247" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="330" y="275" text-anchor="middle" font-size="18" font-weight="700" fill="#175597">S2</text>
+<text x="330" y="309" text-anchor="middle" font-size="20" font-weight="700" fill="#142e47">予測・要求</text>
+<text x="330" y="340" text-anchor="middle" font-size="18" font-weight="700" fill="#142e47">PCBypass</text>
+<text x="330" y="368" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">Predictor / BTB</text>
+<text x="330" y="391" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">I$ 要求を並行発行</text>
+<rect x="243" y="404" width="174" height="85" rx="7" fill="#175597" stroke="none" stroke-width="1.5"/>
+<text x="330" y="426" text-anchor="middle" font-size="15" font-weight="700" fill="#cae6ff">FF</text>
+<text x="330" y="452" text-anchor="middle" font-size="18" font-weight="700" fill="white">pc_out</text>
+<text x="330" y="477" text-anchor="middle" font-size="15" font-weight="400" fill="white">PC・予測を整列</text>
+<path d="M421 345 h28" stroke="#142e47" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m0)"/>
+<rect x="449" y="246" width="182" height="247" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="540" y="275" text-anchor="middle" font-size="18" font-weight="700" fill="#175597">S3</text>
+<text x="540" y="309" text-anchor="middle" font-size="20" font-weight="700" fill="#142e47">命令待ち</text>
+<text x="540" y="340" text-anchor="middle" font-size="18" font-weight="700" fill="#142e47">IFQ</text>
+<text x="540" y="368" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">4 組 × 2 命令</text>
+<text x="540" y="391" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">PC・予測・応答合流</text>
+<rect x="453" y="404" width="174" height="85" rx="7" fill="#175597" stroke="none" stroke-width="1.5"/>
+<text x="540" y="426" text-anchor="middle" font-size="15" font-weight="700" fill="#cae6ff">FF</text>
+<text x="540" y="452" text-anchor="middle" font-size="18" font-weight="700" fill="white">ifq_out</text>
+<text x="540" y="477" text-anchor="middle" font-size="15" font-weight="400" fill="white">raw_op</text>
+<path d="M631 345 h28" stroke="#142e47" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m0)"/>
+<rect x="659" y="246" width="182" height="247" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="750" y="275" text-anchor="middle" font-size="18" font-weight="700" fill="#175597">S4</text>
+<text x="750" y="309" text-anchor="middle" font-size="20" font-weight="700" fill="#142e47">デコード</text>
+<text x="750" y="340" text-anchor="middle" font-size="18" font-weight="700" fill="#142e47">Decoder</text>
+<text x="750" y="368" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">命令・即値の展開</text>
+<text x="750" y="391" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">RAS / 予測修正</text>
+<rect x="663" y="404" width="174" height="85" rx="7" fill="#175597" stroke="none" stroke-width="1.5"/>
+<text x="750" y="426" text-anchor="middle" font-size="15" font-weight="700" fill="#cae6ff">FF</text>
+<text x="750" y="452" text-anchor="middle" font-size="18" font-weight="700" fill="white">decoded_op</text>
+<text x="750" y="477" text-anchor="middle" font-size="15" font-weight="400" fill="white">デコード済み命令</text>
+<path d="M841 345 h28" stroke="#142e47" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m0)"/>
+<rect x="869" y="246" width="182" height="247" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="960" y="275" text-anchor="middle" font-size="18" font-weight="700" fill="#175597">S5</text>
+<text x="960" y="309" text-anchor="middle" font-size="20" font-weight="700" fill="#142e47">リネーム</text>
+<text x="960" y="340" text-anchor="middle" font-size="18" font-weight="700" fill="#142e47">Renamer</text>
+<text x="960" y="368" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">RAT / FreeList</text>
+<text x="960" y="391" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">Active List 登録</text>
+<rect x="873" y="404" width="174" height="85" rx="7" fill="#175597" stroke="none" stroke-width="1.5"/>
+<text x="960" y="426" text-anchor="middle" font-size="15" font-weight="700" fill="#cae6ff">FF</text>
+<text x="960" y="452" text-anchor="middle" font-size="18" font-weight="700" fill="white">op_out</text>
+<text x="960" y="477" text-anchor="middle" font-size="15" font-weight="400" fill="white">renamed_op</text>
+<path d="M1051 345 h28" stroke="#142e47" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m0)"/>
+<rect x="1079" y="246" width="182" height="247" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="1170" y="275" text-anchor="middle" font-size="18" font-weight="700" fill="#175597">S6</text>
+<text x="1170" y="309" text-anchor="middle" font-size="20" font-weight="700" fill="#142e47">発行選択</text>
+<text x="1170" y="340" text-anchor="middle" font-size="18" font-weight="700" fill="#142e47">IntIssueQueue</text>
+<text x="1170" y="368" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">2 バンク × 8 枠</text>
+<text x="1170" y="391" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">依存・資源を確認</text>
+<rect x="1083" y="404" width="174" height="85" rx="7" fill="#175597" stroke="none" stroke-width="1.5"/>
+<text x="1170" y="426" text-anchor="middle" font-size="15" font-weight="700" fill="#cae6ff">FF ＋ 同期 RAM</text>
+<text x="1170" y="452" text-anchor="middle" font-size="18" font-weight="700" fill="white">op_iiq_meta</text>
+<text x="1170" y="477" text-anchor="middle" font-size="15" font-weight="400" fill="white">IIQ 命令データ</text>
+<path d="M1261 345 h28" stroke="#142e47" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m0)"/>
+<rect x="1289" y="246" width="182" height="247" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="1380" y="275" text-anchor="middle" font-size="18" font-weight="700" fill="#175597">S7</text>
+<text x="1380" y="309" text-anchor="middle" font-size="20" font-weight="700" fill="#142e47">レジスタ読出し</text>
+<text x="1380" y="340" text-anchor="middle" font-size="18" font-weight="700" fill="#142e47">INTPRF</text>
+<text x="1380" y="368" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">物理レジスタ 64 本</text>
+<text x="1380" y="391" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">結果バイパス選択</text>
+<rect x="1293" y="404" width="174" height="85" rx="7" fill="#175597" stroke="none" stroke-width="1.5"/>
+<text x="1380" y="426" text-anchor="middle" font-size="15" font-weight="700" fill="#cae6ff">FF ＋ 同期読出し</text>
+<text x="1380" y="452" text-anchor="middle" font-size="18" font-weight="700" fill="white">op_in_*_prev</text>
+<text x="1380" y="477" text-anchor="middle" font-size="15" font-weight="400" fill="white">PRF 読出し値</text>
+<path d="M1471 345 h28" stroke="#142e47" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m0)"/>
+<rect x="1499" y="246" width="182" height="247" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="1590" y="275" text-anchor="middle" font-size="18" font-weight="700" fill="#175597">S8</text>
+<text x="1590" y="309" text-anchor="middle" font-size="20" font-weight="700" fill="#142e47">実行</text>
+<text x="1590" y="340" text-anchor="middle" font-size="18" font-weight="700" fill="#142e47">ALU × 2</text>
+<text x="1590" y="368" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">MUL / DIV ・ CSR</text>
+<text x="1590" y="391" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">LSU  LD / ST / AMO</text>
+<rect x="1503" y="404" width="174" height="85" rx="7" fill="#175597" stroke="none" stroke-width="1.5"/>
+<text x="1590" y="426" text-anchor="middle" font-size="15" font-weight="700" fill="#cae6ff">FF・キュー</text>
+<text x="1590" y="452" text-anchor="middle" font-size="18" font-weight="700" fill="white">ALU.op_out</text>
+<text x="1590" y="477" text-anchor="middle" font-size="15" font-weight="400" fill="white">各ユニットの結果</text>
+<path d="M1681 345 h28" stroke="#142e47" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m0)"/>
+<rect x="1709" y="246" width="182" height="247" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="1800" y="275" text-anchor="middle" font-size="18" font-weight="700" fill="#175597">S9</text>
+<text x="1800" y="309" text-anchor="middle" font-size="20" font-weight="700" fill="#142e47">結果集約</text>
+<text x="1800" y="340" text-anchor="middle" font-size="18" font-weight="700" fill="#142e47">Top</text>
+<text x="1800" y="368" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">result_op を選択</text>
+<text x="1800" y="391" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">kill 判定・マスク更新</text>
+<rect x="1713" y="404" width="174" height="85" rx="7" fill="#175597" stroke="none" stroke-width="1.5"/>
+<text x="1800" y="426" text-anchor="middle" font-size="15" font-weight="700" fill="#cae6ff">FF</text>
+<text x="1800" y="452" text-anchor="middle" font-size="18" font-weight="700" fill="white">result_op2</text>
+<text x="1800" y="477" text-anchor="middle" font-size="15" font-weight="400" fill="white">書き戻し・完了通知</text>
+<path d="M1590 493 V529 H1380 V493" stroke="#ad4624" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m3)"/>
+<text x="1485" y="552" text-anchor="middle" font-size="16" font-weight="700" fill="#ad4624">ALU バイパス</text>
+<path d="M1800 493 V582 H960 V493" stroke="#175597" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m1)"/>
+<path d="M1340 582 V493" stroke="#175597" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m1)"/>
+<text x="1148" y="573" text-anchor="middle" font-size="17" font-weight="700" fill="#175597">Active List に完了記録</text>
+<text x="1558" y="573" text-anchor="middle" font-size="17" font-weight="700" fill="#175597">PRF 書き込み</text>
+<path d="M330 493 V609" stroke="#00786e" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m2)"/>
+<path d="M540 609 V493" stroke="#00786e" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m2)"/>
+<text x="435" y="539" text-anchor="middle" font-size="16" font-weight="700" fill="#00786e">命令要求 → 応答</text>
+<rect x="29" y="609" width="650" height="116" rx="10" fill="#e1f4f1" stroke="#a3d7d0" stroke-width="1.5"/>
+<text x="354" y="639" text-anchor="middle" font-size="20" font-weight="700" fill="#00786e">ICache   /   CacheCB     4 ways × 128 sets × 32 B</text>
+<text x="354" y="673" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">要求保持 FF → タグ・データ同期読出し → ヒット判定 → IFQ</text>
+<text x="354" y="702" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">変換待ち・ミス時は応答を待つ。fetch_id と世代で対応付ける。</text>
+<rect x="714" y="609" width="492" height="116" rx="10" fill="#e3eefc" stroke="#b5cdea" stroke-width="1.5"/>
+<text x="960" y="639" text-anchor="middle" font-size="20" font-weight="700" fill="#175597">Renamer   /   Active List 32 枠</text>
+<text x="960" y="672" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">先頭から完了を確認 → RRAT 更新・旧物理番号解放</text>
+<text x="960" y="702" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">実行完了とコミットは別。例外時は復元・再開。</text>
+<path d="M960 582 V609" stroke="#175597" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m1)"/>
+<rect x="1241" y="609" width="650" height="116" rx="10" fill="#e1f4f1" stroke="#a3d7d0" stroke-width="1.5"/>
+<text x="1566" y="639" text-anchor="middle" font-size="20" font-weight="700" fill="#00786e">LSU   /   DCache     2 ways × 256 sets × 32 B</text>
+<text x="1566" y="673" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">LDQ・STQ → 依存判定・転送 → 要求 FF → CacheCB → LSU</text>
+<text x="1566" y="702" text-anchor="middle" font-size="16" font-weight="400" fill="#48617a">ロードは早期通知を IIQ へ。ストアはコミット許可後に反映。</text>
+<path d="M1650 493 V609" stroke="#00786e" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-dasharray="none" marker-end="url(#m2)"/>
+<text x="30" y="770" text-anchor="start" font-size="20" font-weight="700" fill="#142e47">02    アドレス変換・外部接続     /     ASIC_COMPILE</text>
+<text x="1890" y="770" text-anchor="end" font-size="16" font-weight="400" fill="#48617a">可変長の待ち時間を含む。下の箱はクロック段を表さない。</text>
+<rect x="29" y="795" width="442" height="160" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="250" y="831" text-anchor="middle" font-size="21" font-weight="700" fill="#00786e">MMU  /  Sv39</text>
+<text x="250" y="867" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">命令要求 → ITLB   ｜   LSU → DTLB</text>
+<text x="250" y="897" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">ミス → 仲裁 → PageWalker</text>
+<text x="250" y="927" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">PTE 読出しは DCache を経由</text>
+<rect x="502" y="795" width="442" height="160" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="723" y="831" text-anchor="middle" font-size="21" font-weight="700" fill="#00786e">通常モード  /  ExtLink</text>
+<text x="723" y="867" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">I$・D$ のミス、書き戻し、FB 要求</text>
+<text x="723" y="897" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">送信 FF → 16 bit バス → FPGA → DRAM</text>
+<text x="723" y="927" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">戻りは AsyncFifo → キャッシュ等へ</text>
+<rect x="975" y="795" width="442" height="160" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="1196" y="831" text-anchor="middle" font-size="21" font-weight="700" fill="#00786e">テストモード  /  CacheCB</text>
+<text x="1196" y="867" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">ext_mem → ポート 0 → データ SRAM</text>
+<text x="1196" y="897" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">PC 0x8080   ｜   mtvec 0x8000</text>
+<text x="1196" y="927" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">I$ 0x8000   ｜   D$ 0x10000</text>
+<rect x="1448" y="795" width="442" height="160" rx="10" fill="white" stroke="#becfdf" stroke-width="1.5"/>
+<text x="1669" y="831" text-anchor="middle" font-size="21" font-weight="700" fill="#00786e">CSR・周辺回路</text>
+<text x="1669" y="867" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">CSRUnit ↔ CSRRF   ｜   PLIC・CLINT</text>
+<text x="1669" y="897" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">通常  UART・アクセラレータ・外部 MMIO</text>
+<text x="1669" y="927" text-anchor="middle" font-size="17" font-weight="400" fill="#142e47">テスト  ACCEL・CYCLE・STATUS</text>
+<rect x="29" y="978" width="1862" height="57" rx="10" fill="#142e47" stroke="none" stroke-width="1.5"/>
+<text x="960" y="1014" text-anchor="middle" font-size="18" font-weight="700" fill="white">停止制御    S8 → S7 → S6 は実行系ごとに制御。IIQ・Active List・IFQ の空きに応じて前段を停止する。各命令が必ず 9 サイクルで完了するわけではない。</text>
+</g></svg>

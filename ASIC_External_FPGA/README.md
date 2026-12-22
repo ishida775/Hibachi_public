@@ -72,10 +72,10 @@ L2 と DRAM の間に調停待ちがない場合。シミュレータでは 1 ac
 | LinkTarget | 接続先 |
 |---|---|
 | `link_clk` | `data_clk_out`（クロック入力ピンから BUFG へ） |
-| `link_req_data` / `link_req_valid` / `link_req_first` | `cpu_status_out[15:0]` / `obs_out` / `data_out_first` |
+| `link_req_data` / `link_req_valid` / `link_req_first` | `data_out[15:0]` / `data_out_valid` / `data_out_first` |
 | `link_rsp_clk` | `data_clk_in` |
 | `link_rsp_data` / `link_rsp_valid` / `link_rsp_first` | `data_in[15:0]` / `data_in_valid` / `data_in_first` |
-| `rst` | ASIC と共通のリンクリセット `!rstn_in || (!ext_mem_mode_in && !cpu_rstn_in)` |
+| `rst` | ASIC と共通のリンクリセット 通常時は `!rstn_in || !cpu_rstn_in`。ローカルテスト中はリセットを保持 |
 | `aclk` / `m_axi_*` | MIG の `ui_clk` と AXI スレーブ、または PS の S_AXI_HP |
 | `axi_error` | LED など |
 
@@ -94,9 +94,9 @@ FPGA は付与からパケット全体の格納までその枠を予約します
 ASIC は先頭で 1 枠を消費するため、途中で停止する必要はありません。
 リセット時は両側の予約数を同時にクリアします。モードの変更は共通リセット中に行います。
 
-テストモードでは CPU を停止します。`ext_rdata_out[0]` が 1 のとき、
-`ext_mem_en_in && ext_we_in` で DRAM 先頭からのワード番号 `ext_addr_in` と
-32 bit の `ext_wdata_in` を受け付けます。受理は DRAM への書き込み完了を保証しません。
+一度でも `ext_mem_mode_in` を High でサンプリングすると、チップ全体のリセットまで
+ExtLink は停止します。[ASIC単体テスト](../sim/cache_test/README.md)では外部ポートから
+CacheCB に直接書き込みます。
 
 ### 注意
 

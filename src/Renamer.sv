@@ -254,6 +254,7 @@ module Renamer
           .r_data(al_meta_r_data_bit[al_bank_idx]),
           .w_en(al_meta_w_en[al_bank_idx]),
           .w_ram_idx(al_meta_w_idx[al_bank_idx]),
+          .w_mask('1),
           .w_data(al_meta_w_data_bit[al_bank_idx])
       );
     end
@@ -612,14 +613,6 @@ module Renamer
 
   // available_prdの内,使用したものがrenamerから伝達される.
   logic prd_used[NUM_OF_FETCH];
-  // [2026-12-09] 各スロットのrdが浮動小数点のレジスタか(FreeListがFPのタグを提示する).
-  logic prd_want_fp[NUM_OF_FETCH];
-
-  always_comb begin
-    for (int unsigned i = 0; i < NUM_OF_FETCH; i++) begin
-      prd_want_fp[i] = HAS_FPU && op_in[i].rd[LOGREG_IDX_WIDTH-1];
-    end
-  end
 
   // コミットした命令の論理レジスタに対応するprevious physical registerとphysical register.
   logic committed_rd_valid[NUM_OF_GRADUATE];
@@ -637,7 +630,6 @@ module Renamer
       .clock(clock),
       .reset(reset),
       .available_prd(available_prd),
-      .prd_want_fp(prd_want_fp),
       .prd_used(prd_used),
       .committed_rd_valid(committed_rd_valid),
       .committed_phyreg(committed_phyreg),
@@ -1051,8 +1043,6 @@ module Renamer
               rs1: rat_next[op_in[i].rs1],
               rs2: rat_next[op_in[i].rs2],
               rd: op_in[i].rd_exist && op_in[i].rd != 0 ? available_prd[i] : 0,
-              rs3_exist: op_in[i].rs3_exist,
-              rs3: rat_next[op_in[i].rs3],
               imm: op_in[i].imm,
               al_idx: al_idx,
               br_mask: br_op_mask[i],
@@ -1475,7 +1465,6 @@ module Renamer
           al_meta_heads[i],
           al_result_heads[i],
           priv_rval,
-          csr_port.frm_rdata,
           csr_port.mstatus_rdata,
           csr_port.mcounteren_rdata,
           csr_port.scounteren_rdata,
@@ -2306,79 +2295,11 @@ module Renamer
 
 
 
-  // -------------------------------------------------------------------------------------------------------
-  // [2026-12-09] 浮動小数点の例外フラグ(fflags)とmstatus.FS
-  // -------------------------------------------------------------------------------------------------------
-  // fflagsを返すのはDIVのポート(FpConvert)とFPUのポートだけなので,その2本だけで書く.
-  // 他の命令が同じエントリを使い回しても古い値が残るが,コミット時に浮動小数点命令のときだけ使うので問題ない.
-
-  // アクティブリストの各エントリの例外フラグ.
-  logic [4:0] al_fflags[ACTIVELIST_SIZE];
-
-  // 例外フラグを持つ命令(F/D拡張の命令. FLW等はLWU等なので含まない)か.
-  // 例外フラグを返さない命令(FMVなど)のフラグは0なので,F/D拡張の命令の範囲で判定する.
-  function automatic logic has_fflags(input opcode_t opcode);
-    return opcode inside {[FADD_S : FCVT_D_S]};
-  endfunction
-
-  generate
-    if (HAS_FPU) begin : gen_fflags
-      always_ff @(posedge clock) begin
-        for (int unsigned j = 0; j < NUM_OF_DIV_EXE; j++) begin
-          if (feedback_op[FB_DIV_BASE+j].valid) begin
-            al_fflags[feedback_op[FB_DIV_BASE+j].al_idx] <= feedback_op[FB_DIV_BASE+j].fflags;
-          end
-        end
-        // [2026-12-12] 結果のポートを共有するときはDIVと同じフィードバックなので上で書いている.
-        if (!SHARE_MISC_RESULT_PORT) begin
-          for (int unsigned j = 0; j < NUM_OF_FPU_EXE; j++) begin
-            if (feedback_op[FB_FPU_BASE+j].valid) begin
-              al_fflags[feedback_op[FB_FPU_BASE+j].al_idx] <= feedback_op[FB_FPU_BASE+j].fflags;
-            end
-          end
-        end
-      end
-
-      // コミットした命令の例外フラグをfflagsへORし,FPの状態を変えたならmstatus.FSをDirtyにする.
-      always_comb begin
-        csr_port.fflags_accrue = '0;
-        csr_port.fs_set_dirty = 0;
-        for (int unsigned i = 0; i < NUM_OF_GRADUATE; i++) begin
-          // 先頭からi番目のエントリ.
-          automatic logic [AL_IDX_WIDTH-1:0] idx = al_rp + AL_IDX_WIDTH'(i);
-          if (commit_type[i] inside {COMMIT_FENCE_I, COMMIT_MISPREDICTION, COMMIT_CSR_WITH_FLUSH,
-                                     COMMIT_CSR_WITHOUT_FLUSH, COMMIT_SRET, COMMIT_MRET,
-                                     COMMIT_SFENCE_VMA, COMMIT_NORMAL, COMMIT_MISPRED_RECOVERED}) begin
-            if (has_fflags(al_meta_heads[i].opcode)) begin
-              csr_port.fflags_accrue = csr_port.fflags_accrue | al_fflags[idx];
-            end
-            if (al_meta_heads[i].has_rd && al_meta_heads[i].logical_rd[LOGREG_IDX_WIDTH-1]) begin
-              csr_port.fs_set_dirty = 1;
-            end
-          end
-        end
-        if (csr_port.fflags_accrue != 0) begin
-          csr_port.fs_set_dirty = 1;
-        end
-      end
-    end else begin : gen_no_fflags
-      always_comb begin
-        csr_port.fflags_accrue = '0;
-        csr_port.fs_set_dirty = 0;
-      end
-    end
-  endgenerate
-
   // 初期化用のrat_initを作成.
   // x0 => p0, x1 => p1
   always_comb begin
-    // [2026-12-09] f_i(論理番号32+i) => p(NUM_OF_INT_PHYREGS+i).
     for (int unsigned i = 0; i < NUM_OF_LOGREGS; i++) begin
-      if (i < NUM_OF_INT_LOGREGS) begin
-        rat_init[i] = ($clog2(NUM_OF_PHYREGS))'(i);
-      end else begin
-        rat_init[i] = ($clog2(NUM_OF_PHYREGS))'(NUM_OF_INT_PHYREGS + i - NUM_OF_INT_LOGREGS);
-      end
+      rat_init[i] = ($clog2(NUM_OF_PHYREGS))'(i);
     end
   end
 
@@ -2875,7 +2796,8 @@ module Renamer
 
 
   // 一つでも命令がコミットした場合はledをオンにする.
-  // `ifdef VIVADO_COMPILE
+  // `ifdef FPGA_COMPILE
+  // `ifndef VERILATOR_COMPILE
   //   always_ff @(posedge clock) begin
   //     if (reset) begin
   //       white_led <= 0;
@@ -2885,6 +2807,7 @@ module Renamer
   //       end
   //     end
   //   end
+  // `endif
   // `endif
 
 

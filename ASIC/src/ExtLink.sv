@@ -89,7 +89,7 @@ module ExtLink
     output logic                  link_sample_out,
     input  logic                  link_req_ready_in,
     input  logic [LINK_WIDTH-1:0] link_rsp_data_in,
-    input logic link_rsp_first_in,
+    input  logic                  link_rsp_first_in,
     input  logic                  link_rsp_valid_in
 );
 
@@ -270,14 +270,14 @@ module ExtLink
   always_ff @(posedge clock) begin
     if (reset) begin
       arrival_seq <= '0;
-      ififo_wp  <= '0;
-      ififo_rp  <= '0;
+      ififo_wp <= '0;
+      ififo_rp <= '0;
       ififo_cnt <= '0;
-      dfifo_wp  <= '0;
-      dfifo_rp  <= '0;
+      dfifo_wp <= '0;
+      dfifo_rp <= '0;
       dfifo_cnt <= '0;
-      mfifo_wp  <= '0;
-      mfifo_rp  <= '0;
+      mfifo_wp <= '0;
+      mfifo_rp <= '0;
       mfifo_cnt <= '0;
     end else begin
       if (ififo_push) begin
@@ -312,7 +312,8 @@ module ExtLink
         mfifo_wp <= mfifo_inc(mfifo_wp);
       end
       if (ififo_pop) ififo_rp <= req_fifo_inc(ififo_rp);
-      if (dfifo_pop != 0) dfifo_rp <= REQ_FIFO_IDX_WIDTH'((32'(dfifo_rp) + 32'(dfifo_pop)) % REQ_FIFO_DEPTH);
+      if (dfifo_pop != 0)
+        dfifo_rp <= REQ_FIFO_IDX_WIDTH'((32'(dfifo_rp) + 32'(dfifo_pop)) % REQ_FIFO_DEPTH);
       if (mfifo_pop) mfifo_rp <= mfifo_pair ? mfifo_inc(mfifo_inc(mfifo_rp)) : mfifo_inc(mfifo_rp);
       ififo_cnt <= ififo_cnt_next;
       dfifo_cnt <= dfifo_cnt_next;
@@ -344,15 +345,15 @@ module ExtLink
   //   先読みはリンクが空いているときだけ出す. 書き込みが来たら,同じラインの先読みは無効にする.
   typedef enum logic [1:0] {
     E_LEAD = 2'd0,  // リンクで読み,応答を返し,ラインバッファに入れる
-    E_FOL = 2'd1,   // ラインバッファから返す
-    E_PROMO = 2'd2, // 先読みバッファから返し,ラインバッファに移す
+    E_FOL = 2'd1,  // ラインバッファから返す
+    E_PROMO = 2'd2,  // 先読みバッファから返し,ラインバッファに移す
     E_PF = 2'd3     // 先読み: リンクで読み,先読みバッファに入れる(応答は返さない)
   } etype_e;
 
   typedef struct packed {
     dest_e dest;
     etype_e etype;
-    logic [1:0] kind; // リンクで読んだ大きさ (E_LEAD, E_PFのみ)
+    logic [1:0] kind;  // リンクで読んだ大きさ (E_LEAD, E_PFのみ)
     req_id_t id;
     logic id_sub;
     logic [PADDR_WIDTH-1:0] paddr;
@@ -442,7 +443,7 @@ module ExtLink
   logic pend_valid_n[2];
   logic [PADDR_WIDTH-1:5] pend_line_n[2];
   logic [PADDR_WIDTH-1:5] wr_line;
-  logic pf_issue;    // このサイクルに先読みを出した (監視用)
+  logic pf_issue;  // このサイクルに先読みを出した (監視用)
   logic pf_issue_k;  // 先読みを出すのは 0: D$, 1: I$
 
   // ---- D$の書き戻し(1ライン=8Bx4)を32B書き込みにまとめる ----
@@ -464,7 +465,7 @@ module ExtLink
     automatic int unsigned present = 0;
     automatic seq_t last_seq = h.seq;
     automatic seq_t d;
-    wr_merge_ok = 0;
+    wr_merge_ok   = 0;
     wr_merge_wait = 0;
     if (dfifo_cnt != 0 && h.is_write && h.paddr[4:3] == 2'd0) begin
       for (int unsigned k = 1; k < 4; k++) begin
@@ -495,7 +496,7 @@ module ExtLink
             wr_merge_ok = 0;
           end
         end
-      end else if (match_all && wr_wait_cnt < ($clog2(WR_MERGE_WAIT+1))'(WR_MERGE_WAIT)) begin
+      end else if (match_all && wr_wait_cnt < ($clog2(WR_MERGE_WAIT + 1))'(WR_MERGE_WAIT)) begin
         wr_merge_wait = 1;
       end
     end
@@ -516,7 +517,9 @@ module ExtLink
     automatic seq_t pick_seq;
     automatic seq_t diff;
     automatic logic [BEAT_CNT_WIDTH-1:0] need;
-    automatic logic link_slot;  // このサイクルにリンクで新しいパケットを始められる
+    automatic
+    logic
+    link_slot;  // このサイクルにリンクで新しいパケットを始められる
 
     second = mfifo[mfifo_inc(mfifo_rp)];
     mmio_data = mfifo[mfifo_rp].data;
@@ -612,8 +615,13 @@ module ExtLink
             // 32B書き込み (cmd 10 + ext)
             dfifo_pop = 3'd4;
             req_valid_next = 1;
-            req_shift_next = {dfifo[dfifo_idx(3)].data, dfifo[dfifo_idx(2)].data,
-                              dfifo[dfifo_idx(1)].data, r.data, make_hdr(CMD_WR_D, 1'b1, r.paddr)};
+            req_shift_next = {
+              dfifo[dfifo_idx(3)].data,
+              dfifo[dfifo_idx(2)].data,
+              dfifo[dfifo_idx(1)].data,
+              r.data,
+              make_hdr(CMD_WR_D, 1'b1, r.paddr)
+            };
             req_beats_left_next = BEAT_CNT_WIDTH'(REQ_WR32_BEATS);
             wr_line = r.paddr[PADDR_WIDTH-1:5];
             for (int unsigned k = 0; k < 2; k++) begin
@@ -639,14 +647,26 @@ module ExtLink
             // follower
             dfifo_pop = 3'd1;
             ost_push = 1;
-            ost_push_data = '{dest: DEST_D, etype: E_FOL, kind: RK_32, id: r.id, id_sub: r.id_sub,
-                              paddr: r.paddr};
+            ost_push_data = '{
+                dest: DEST_D,
+                etype: E_FOL,
+                kind: RK_32,
+                id: r.id,
+                id_sub: r.id_sub,
+                paddr: r.paddr
+            };
           end else if (pf_valid[0] && pf_line[0] == x) begin
             // 先読み済み: promote
             dfifo_pop = 3'd1;
             ost_push = 1;
-            ost_push_data = '{dest: DEST_D, etype: E_PROMO, kind: RK_32, id: r.id, id_sub: r.id_sub,
-                              paddr: r.paddr};
+            ost_push_data = '{
+                dest: DEST_D,
+                etype: E_PROMO,
+                kind: RK_32,
+                id: r.id,
+                id_sub: r.id_sub,
+                paddr: r.paddr
+            };
             trk_valid_n[0] = 1;
             trk_line_n[0] = x;
             pf_valid_n[0] = 0;
@@ -659,8 +679,14 @@ module ExtLink
             req_shift_next = REQ_MAX_BITS'(make_hdr(CMD_RD_D, 1'b1, {x, 5'b0}));
             req_beats_left_next = BEAT_CNT_WIDTH'(REQ_RD_BEATS);
             ost_push = 1;
-            ost_push_data = '{dest: DEST_D, etype: E_LEAD, kind: RK_32, id: r.id, id_sub: r.id_sub,
-                              paddr: r.paddr};
+            ost_push_data = '{
+                dest: DEST_D,
+                etype: E_LEAD,
+                kind: RK_32,
+                id: r.id,
+                id_sub: r.id_sub,
+                paddr: r.paddr
+            };
             lost_push = 1;
             lost_push_kind = RK_32;
             trk_valid_n[0] = 1;
@@ -681,13 +707,15 @@ module ExtLink
                 second.paddr[PADDR_WIDTH-1:3] == r.paddr[PADDR_WIDTH-1:3] &&
                 r.wstrb == 8'h0f && second.wstrb == 8'hf0) begin
               mfifo_pair = 1;
-              mmio_data = {second.data[63:32], r.data[31:0]};
+              mmio_data  = {second.data[63:32], r.data[31:0]};
             end
             if (mfifo_pair || &r.wstrb) begin
               req_shift_next = REQ_MAX_BITS'({mmio_data, make_hdr(CMD_WR_D, 1'b0, r.paddr)});
               req_beats_left_next = BEAT_CNT_WIDTH'(REQ_WR_BEATS);
             end else begin
-              req_shift_next = REQ_MAX_BITS'({24'b0, r.wstrb, r.data, make_hdr(CMD_WR_M, 1'b0, r.paddr)});
+              req_shift_next = REQ_MAX_BITS'({
+                24'b0, r.wstrb, r.data, make_hdr(CMD_WR_M, 1'b0, r.paddr)
+              });
               req_beats_left_next = BEAT_CNT_WIDTH'(REQ_MWR_BEATS);
             end
             wr_line = r.paddr[PADDR_WIDTH-1:5];
@@ -703,8 +731,14 @@ module ExtLink
           req_shift_next = REQ_MAX_BITS'(make_hdr(CMD_RD_D, 1'b0, r.paddr));
           req_beats_left_next = BEAT_CNT_WIDTH'(REQ_RD_BEATS);
           ost_push = 1;
-          ost_push_data = '{dest: DEST_M, etype: E_LEAD, kind: RK_8, id: r.id, id_sub: 0,
-                            paddr: r.paddr};
+          ost_push_data = '{
+              dest: DEST_M,
+              etype: E_LEAD,
+              kind: RK_8,
+              id: r.id,
+              id_sub: 0,
+              paddr: r.paddr
+          };
           lost_push = 1;
           lost_push_kind = RK_8;
         end
@@ -715,14 +749,26 @@ module ExtLink
           // follower
           ififo_pop = 1;
           ost_push = 1;
-          ost_push_data = '{dest: DEST_I, etype: E_FOL, kind: RK_32, id: r.id, id_sub: r.id_sub,
-                            paddr: r.paddr};
+          ost_push_data = '{
+              dest: DEST_I,
+              etype: E_FOL,
+              kind: RK_32,
+              id: r.id,
+              id_sub: r.id_sub,
+              paddr: r.paddr
+          };
         end else if (r.paddr[3] == 0 && pf_valid[1] && pf_line[1] == x) begin
           // 先読み済み: promote
           ififo_pop = 1;
           ost_push = 1;
-          ost_push_data = '{dest: DEST_I, etype: E_PROMO, kind: RK_32, id: r.id, id_sub: r.id_sub,
-                            paddr: r.paddr};
+          ost_push_data = '{
+              dest: DEST_I,
+              etype: E_PROMO,
+              kind: RK_32,
+              id: r.id,
+              id_sub: r.id_sub,
+              paddr: r.paddr
+          };
           trk_valid_n[1] = 1;
           trk_line_n[1] = x;
           pf_valid_n[1] = 0;
@@ -737,8 +783,14 @@ module ExtLink
           if (r.paddr[3] == 0) begin
             // leader: 32Bを読む
             req_shift_next = REQ_MAX_BITS'(make_hdr(CMD_RD_D, 1'b1, {x, 5'b0}));
-            ost_push_data = '{dest: DEST_I, etype: E_LEAD, kind: RK_32, id: r.id, id_sub: r.id_sub,
-                              paddr: r.paddr};
+            ost_push_data = '{
+                dest: DEST_I,
+                etype: E_LEAD,
+                kind: RK_32,
+                id: r.id,
+                id_sub: r.id_sub,
+                paddr: r.paddr
+            };
             lost_push_kind = RK_32;
             trk_valid_n[1] = 1;
             trk_line_n[1] = x;
@@ -747,8 +799,14 @@ module ExtLink
           end else begin
             // 16B境界でない16B(ラインをまたぎうる): 従来どおり16Bを読む
             req_shift_next = REQ_MAX_BITS'(make_hdr(CMD_RD_I, 1'b0, r.paddr));
-            ost_push_data = '{dest: DEST_I, etype: E_LEAD, kind: RK_16, id: r.id, id_sub: r.id_sub,
-                              paddr: r.paddr};
+            ost_push_data = '{
+                dest: DEST_I,
+                etype: E_LEAD,
+                kind: RK_16,
+                id: r.id,
+                id_sub: r.id_sub,
+                paddr: r.paddr
+            };
             lost_push_kind = RK_16;
           end
         end
@@ -770,8 +828,14 @@ module ExtLink
         req_shift_next = REQ_MAX_BITS'(make_hdr(CMD_RD_D, 1'b1, {y, 5'b0}));
         req_beats_left_next = BEAT_CNT_WIDTH'(REQ_RD_BEATS);
         ost_push = 1;
-        ost_push_data = '{dest: pf_issue_k ? DEST_I : DEST_D, etype: E_PF, kind: RK_32, id: '0,
-                          id_sub: 0, paddr: {y, 5'b0}};
+        ost_push_data = '{
+            dest: pf_issue_k ? DEST_I : DEST_D,
+            etype: E_PF,
+            kind: RK_32,
+            id: '0,
+            id_sub: 0,
+            paddr: {y, 5'b0}
+        };
         lost_push = 1;
         lost_push_kind = RK_32;
         pf_valid_n[pf_issue_k] = 1;
@@ -819,8 +883,8 @@ module ExtLink
         end
         E_PF: begin
           if (done_cnt != 0) begin
-            ost_pop = 1;
-            done_pop = 1;
+            ost_pop   = 1;
+            done_pop  = 1;
             pf_buf_we = 1;
           end
         end
@@ -902,7 +966,7 @@ module ExtLink
       // キャッシュへの応答は1サイクルだけvalidにする.
       res_to_icache <= '0;
       res_to_dcache <= '0;
-      res_to_mmio <= '0;
+      res_to_mmio   <= '0;
       if (ost_resp) begin
         case (ost_head.dest)
           DEST_M: begin
@@ -919,8 +983,13 @@ module ExtLink
                 id: ost_head.id,
                 id_sub: ost_head.id_sub,
                 paddr_mig_aligned: ost_head.paddr,
-                data: (ost_head.kind == RK_32) ?
-                      serve_data[ost_head.paddr[4]*128+:128] : serve_data[127:0]
+                data:
+                (
+                ost_head.kind == RK_32
+                ) ?
+                serve_data[ost_head.paddr[4]*128+:128]
+                :
+                serve_data[127:0]
             };
           end
           default: begin

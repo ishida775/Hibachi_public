@@ -135,7 +135,6 @@ module Multiplier
     step_next = step;
 
     op_out = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
         valid: 0,
         opcode: op_info.opcode,
         op_addr: op_info.op_addr,

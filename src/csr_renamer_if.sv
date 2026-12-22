@@ -52,11 +52,6 @@ interface csr_renamer_if
 
   csr_w_t minstret_w;
 
-  // [2026-12-09] F/D拡張.
-  logic [2:0] frm_rdata;  // 動的丸めモード(コミット時の不正命令判定用).
-  logic [4:0] fflags_accrue;  // このサイクルにコミットした命令の例外フラグのOR(fflagsへORする).
-  logic fs_set_dirty;  // このサイクルにコミットした命令が浮動小数点の状態を変えた(mstatus.FS=Dirtyにする).
-
   modport renamer(
       // CSR reads visible to the renamer
       input  mideleg_rdata, mip_rdata, mie_rdata,
@@ -73,11 +68,10 @@ interface csr_renamer_if
            sepc_rdata,
            stvec_rdata,
            scounteren_rdata,
-           pmpcfg_rdata, pmpaddr_rdata,stimecmp_rdata, frm_rdata,
+           pmpcfg_rdata, pmpaddr_rdata,stimecmp_rdata,
 
       // CSR writes driven by the renamer
-      output medeleg_w, mstatus_w, mepc_w, mtval_w, mcause_w, sstatus_w, sepc_w, stval_w, scause_w,minstret_w,
-      fflags_accrue, fs_set_dirty
+      output medeleg_w, mstatus_w, mepc_w, mtval_w, mcause_w, sstatus_w, sepc_w, stval_w, scause_w,minstret_w
   );
 
   modport CSRRF(
@@ -96,11 +90,10 @@ interface csr_renamer_if
            sepc_rdata,
            stvec_rdata,
            scounteren_rdata,
-           pmpcfg_rdata, pmpaddr_rdata,stimecmp_rdata, frm_rdata,
+           pmpcfg_rdata, pmpaddr_rdata,stimecmp_rdata,
 
       // CSR writes driven by the renamer
-      input medeleg_w, mstatus_w, mepc_w, mtval_w, mcause_w, sstatus_w, sepc_w, stval_w, scause_w, minstret_w,
-      fflags_accrue, fs_set_dirty
+      input medeleg_w, mstatus_w, mepc_w, mtval_w, mcause_w, sstatus_w, sepc_w, stval_w, scause_w, minstret_w
   );
 
 

@@ -214,7 +214,6 @@ module Divider
 
     // op_outへの出力.
     op_out = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
         valid: 0,
         opcode: op_executing.opcode,
         op_addr: op_executing.op_addr,

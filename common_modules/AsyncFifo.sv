@@ -46,6 +46,8 @@ module AsyncFifo #(
   logic [AW:0] wptr_bin, wptr_gray;
   (* ASYNC_REG = "TRUE" *) logic [AW:0] rptr_gray_w1, rptr_gray_w2;
   logic [AW:0] rptr_bin_w;
+  // 読み出し側のポインタ. 使用箇所より前で宣言する(Design Compiler対応).
+  logic [AW:0] rptr_bin, rptr_gray;
 
   always_comb begin
     rptr_bin_w = gray2bin(rptr_gray_w2);
@@ -74,7 +76,6 @@ module AsyncFifo #(
   end
 
   // ---- 読み出し側 ----
-  logic [AW:0] rptr_bin, rptr_gray;
   (* ASYNC_REG = "TRUE" *) logic [AW:0] wptr_gray_r1, wptr_gray_r2;
 
   always_comb begin

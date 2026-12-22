@@ -22,7 +22,7 @@ file.f:
 #   make sim                     : ビルドして実行 (sim/kernel.hex を読む)
 #   make sim KERNEL=path/to.hex  : 指定した hex を sim/kernel.hex にコピーしてから実行
 #   make sim_compile / sim_lint / sim_wave
-#   DEBUG=1, NO_FPU=1 はそのまま sim/Makefile に渡る.
+#   DEBUG=1 はそのまま sim/Makefile に渡る.
 # ------------------------------------------------------------------------------
 .PHONY: sim sim_compile sim_lint sim_wave
 
@@ -73,6 +73,18 @@ linux_hex:
 	OUT=$(abspath $(LINUX_OUT)) $(LINUX_DIR)/build.sh
 	cp $(LINUX_OUT)/kernel.hex $(SIM_DIR)/kernel.hex
 
+# カーネルはビルド済みのもの (make linux_hex を一度実行してあること) を使い, デスクトップ,ゲーム,シェル
+# (test/linux の gui.c, game_*.h, sh.c) だけを作り直す. clang は要らない.
+#   make linux_apps TIMEBASE=39999599   KV260 用. SDカードに置く kernel.bin を作る
+#   make linux_play                     QEMU のウィンドウで遊ぶ
+.PHONY: linux_apps linux_play
+linux_apps:
+	OUT=$(abspath $(LINUX_OUT)) $(LINUX_DIR)/pack_apps.sh
+
+linux_play:
+	OUT=$(abspath $(LINUX_OUT)) TIMEBASE=10000000 $(LINUX_DIR)/pack_apps.sh
+	python3 $(LINUX_DIR)/play_qemu.py $(LINUX_OUT)/apps/10000000/kernel.bin
+
 clean_vivado:
 	rm -rf .Xil .xil _ide $(VIVADO_PROJ_DIR)
 	rm -f ./*.log ./*.jou
@@ -100,7 +112,6 @@ clean_analysis:
 	@if test -d analysis; then find analysis -type d -name __pycache__ -prune -exec rm -rf -- {} +; fi
 
 clean_test:
-	rm -f test/fpu_test/vectors.txt
 	find test -type d \( -name __pycache__ -o -name 'obj_dir' -o -name 'obj_dir_*' \) -prune -exec rm -rf -- {} +
 
 .PHONY: desktop desktop-rtl

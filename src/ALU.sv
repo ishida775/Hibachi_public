@@ -37,7 +37,6 @@ module ALU
 
 
     op_out_next = '{
-        fflags: 0,  // [2026-12-09] 浮動小数点の例外フラグ(FP以外は0).
         // [2026-12-07] このサイクルでkillされる命令は取り込まない.
         valid: op_in.valid && !br_killed(op_in.br_mask, br_update),
         opcode: op_in.opcode,

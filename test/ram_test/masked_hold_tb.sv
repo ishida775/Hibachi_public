@@ -12,7 +12,7 @@ module masked_hold_tb;
     rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
     return rng;
   endfunction
-  ram_1r1w_masked #(.RAM_WIDTH(16), .RAM_DEPTH(4)) dut (
+  ram_1r1w_bram #(.RAM_WIDTH(16), .RAM_DEPTH(4)) dut (
     .clock(clock), .r_en(r_en), .r_ram_idx(r_idx), .r_data(data_out),
     .w_en(w_en), .w_ram_idx(w_idx), .w_data(data_in), .w_mask(mask));
   task automatic tick();

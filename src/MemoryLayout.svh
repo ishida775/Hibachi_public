@@ -30,6 +30,23 @@ package MemoryLayout;
   localparam longint unsigned ACCEL_BASE = 64'h0000_0000_1000_2000;
   localparam longint unsigned ACCEL_SIZE = 64'h0000_0000_0000_1000;
 
+  // ASIC単体テスト。各16 KiB、下位14ビットがCacheCB内のオフセット。
+  localparam logic [PADDR_WIDTH-1:0] TEST_IMEM_BASE = 'h0000_8000;
+  localparam logic [PADDR_WIDTH-1:0] TEST_DMEM_BASE = 'h0001_0000;
+  localparam logic [VADDR_WIDTH-1:0] TEST_RESET_PC = VADDR_WIDTH'(TEST_IMEM_BASE) + 'h80;
+  function automatic logic test_mem_hit(input logic [PADDR_WIDTH-1:0] addr, input logic instr);
+    return addr[PADDR_WIDTH-1:14] == (instr ? TEST_IMEM_BASE[PADDR_WIDTH-1:14] :
+                                             TEST_DMEM_BASE[PADDR_WIDTH-1:14]);
+  endfunction
+
+  // ecdsa_accel は下位12ビットだけをデコードする。
+  localparam logic [PADDR_WIDTH-1:0] TEST_ACCEL_BASE = 'h0002_0000;
+  function automatic device_name_e test_device(input logic [PADDR_WIDTH-1:0] addr);
+    if (test_mem_hit(addr, 1'b0)) return DN_DRAM;
+    if (addr[PADDR_WIDTH-1:12] == TEST_ACCEL_BASE[PADDR_WIDTH-1:12]) return DN_ACCEL;
+    return DN_EXTDEV;
+  endfunction
+
   // [2026-12-19] CoreSystemの外につなぐMMIOデバイス (DN_EXTDEV). 32bit単位でアクセスする.
   // FPGA(KV260)では FPGA_EMU/src/UartHidDevice.sv (UART経由のキーボード/マウス) がここにある.
   localparam longint unsigned EXTDEV_BASE = 64'h0000_0000_1000_3000;

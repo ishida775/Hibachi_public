@@ -123,6 +123,7 @@ module AXI_memory_arbiter_buf
           .r_data(cache_buf_r_data_bit[i]),
           .w_en(cache_buf_w_en[i]),
           .w_ram_idx(cache_buf_w_idx[i]),
+          .w_mask('1),
           .w_data(cache_buf_w_data_bit[i])
       );
     end

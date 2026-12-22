@@ -8,6 +8,8 @@
 `include "MemoryLayout.svh"
 
 module Top (
+    input HART_DEFS::cache_test_t cache_test,
+    output logic [1:0][31:0] test_rdata,
     // 主記憶アクセス。各キャッシュが要求を送り、主記憶側から応答を受け取る。
     mm_icache_if.client mm_icache_port,  // 命令キャッシュ用
     mm_dcache_if.client mm_dcache_port,  // データキャッシュ用
@@ -111,12 +113,9 @@ module Top (
   vuop_result_t result_op_mmio;
   vuop_result_t result_op_csr[NUM_OF_CSR_EXE];
   vuop_result_t result_op[NUM_OF_RESULT_FEEDBACKS];
-  // [2026-12-09] FPUの結果.
-  vuop_result_t result_op_fpu[NUM_OF_FPU_EXE > 0 ? NUM_OF_FPU_EXE : 1];
-  // [2026-12-12] 結果のポートを共有するとき(SHARE_MISC_RESULT_PORT),CSR/FPUの結果を通せるか.
-  // DIV > CSR > FPU の優先順位. 通せないユニットは結果を保持して待つ.
+  // [2026-12-12] 結果のポートを共有するとき(SHARE_MISC_RESULT_PORT),CSRの結果を通せるか.
+  // DIV > CSR の優先順位. 通せなければCSRは結果を保持して待つ.
   logic misc_ready_csr;
-  logic misc_ready_fpu;
 
   // Decoder -> decoded_op -> Renamer -> (Renamer_LSU_if.new_instr) -> LSU -> Top.result_op(_ld) -> Top.result_op -> (Renamer) -> flush → IFQ/Decoder …
   // のループを断ち切るために,result_op2 <= result_op をalways_ffで更新する.
@@ -128,7 +127,9 @@ module Top (
   feedback_rd_t ld_early_wakeup[NUM_OF_LD_EXE];
 
 
-  // Renamerからのflush. 詳細はflushの節を参照.
+  // flush命令の発生元. 詳細はflushの節を参照. 使用箇所より前で宣言する(Design Compiler対応).
+  addr_with_valid_t flush_from_ifq;
+  addr_with_valid_t flush_from_decoder;
   addr_with_valid_t flush_from_renamer;
 
   logic flush_prev;
@@ -214,7 +215,7 @@ module Top (
     plic_req = '0;
     mmio_req_out = '0;
     if (device_req.valid) begin
-      if (MemoryLayout::get_device_name(device_req.paddr) == DN_PLIC) plic_req = device_req;
+      if (!cache_test.active && MemoryLayout::get_device_name(device_req.paddr) == DN_PLIC) plic_req = device_req;
       else mmio_req_out = device_req;
     end
     device_res = plic_res.valid ? plic_res : mmio_res_in;
@@ -321,10 +322,6 @@ module Top (
   logic stall_from_st4_to_st3;
   logic stall_from_st5_to_st4;
   logic stall_from_st6_to_st5;
-  // [2026-12-09] IIQとFIQそれぞれのstall. どちらかが止まればrenameを止める.
-  logic stall_from_iiq;
-  logic stall_from_fiq;
-  assign stall_from_st6_to_st5 = stall_from_iiq || stall_from_fiq;
   // stage8でari,ldst,csrのunitに分かれるが,ari,csrは詰まることが無いのでstallしなくていい.
   logic stall_from_st7_to_st6_ldst;
   logic stall_from_st7_to_st6_csr;
@@ -582,10 +579,8 @@ module Top (
   // ----------------------------------------------------------------------
   // flush
   // ----------------------------------------------------------------------
-  // flush命令の発生元.
-  addr_with_valid_t flush_from_ifq;
-  addr_with_valid_t flush_from_decoder;
-  // flush_from_renamerは使用箇所より前で宣言している(Design Compiler対応).
+  // flush命令の発生元(flush_from_ifq, flush_from_decoder, flush_from_renamer)は,
+  // 使用箇所より前で宣言している(Design Compiler対応).
 
   // [2026-12-07] 分岐マスク方式.
   // 実行段で判明した分岐予測ミスによるフロントエンドの再開(バックエンドはbr_updateで部分的に消す).
@@ -694,6 +689,7 @@ module Top (
   ubtb_update_t ubtb_update;
 
   pcgen pcgen (
+      .test_active(cache_test.active),
       .clock(cpu_clock),
       .reset(cpu_reset),
       .pc_out(pc_from_st1_to_st2),
@@ -726,6 +722,7 @@ module Top (
   Icache_req_arbiter #(
       .cache_req_t(icache_req_t)
   ) irb (
+      .test_active(cache_test.active),
       .clock(cpu_clock),
       .reset(cpu_reset),
       .pc_in_cur(pc_from_st1_to_st2),
@@ -978,7 +975,7 @@ module Top (
       .al_rp(al_rp),
       .flush_in(flush_to_st6),
       .br_update(br_update),
-      .stall_out(stall_from_iiq),
+      .stall_out(stall_from_st6_to_st5),
       .stall_in_from_ldst(stall_from_st7_to_st6_ldst),
       .stall_in_from_csr(stall_from_st7_to_st6_csr),
       .stall_in_from_div(stall_from_st7_to_st6_div)
@@ -988,72 +985,6 @@ module Top (
       .generation(generation)
 `endif
   );
-
-  // [2026-12-09] 浮動小数点演算のissue queue, レジスタファイル, 演算器.
-  // FIQから発行された命令.
-  vuop_front_t fiq_issued_op;
-  // FPRFで値を読んだ命令(FPUへ).
-  fp_uop_t fpu_in_op;
-  // FPUが命令を受け取れない.
-  logic fpu_stall;
-  // [2026-12-12] FPRFがオペランドを読んでいる途中.
-  logic fprf_busy;
-  // 動的丸めモード(CSRのfrm).
-  logic [2:0] frm;
-  // FSW/FSDのストアデータの読み出し(INTPRF <=> FPRF).
-  logic st_rs2_r_en[NUM_OF_ST_AMO_ISSUE];
-  logic [$clog2(NUM_OF_PHYREGS)-1:0] st_rs2_r_idx[NUM_OF_ST_AMO_ISSUE];
-  logic [XLEN-1:0] st_rs2_fp_val[NUM_OF_ST_AMO_ISSUE];
-
-  generate
-    if (HAS_FPU) begin : gen_fpu
-      FpIssueQueue fpissuequeue (
-          .clock(cpu_clock),
-          .reset(cpu_reset),
-          .flush_in(flush_to_st6),
-          .br_update(br_update),
-          .op_in(renamed_op),
-          .feedback(result_feedback_rd),
-          .ld_early_wakeup(ld_early_wakeup),
-          .fpu_stall_in(fpu_stall || fprf_busy),
-          .op_out(fiq_issued_op),
-          .stall_out(stall_from_fiq)
-      );
-
-      FPRF fprf (
-          .clock(cpu_clock),
-          .reset(cpu_reset),
-          .flush_in(flush_to_st7),
-          .br_update(br_update),
-          .frm_in(frm),
-          .op_in(fiq_issued_op),
-          .op_out(fpu_in_op),
-          .st_rs2_r_en(st_rs2_r_en),
-          .st_rs2_r_idx(st_rs2_r_idx),
-          .st_rs2_fp_val(st_rs2_fp_val),
-          .busy_out(fprf_busy),
-          .op_feedback(result_op2)
-      );
-
-      FPU fpu (
-          .clock(cpu_clock),
-          .reset(cpu_reset),
-          .flush_in(flush_to_st8),
-          .br_update(br_update),
-          .op_in(fpu_in_op),
-          .op_out(result_op_fpu[0]),
-          .stall_out(fpu_stall),
-          .out_ready(misc_ready_fpu)
-      );
-    end else begin : gen_no_fpu
-      assign stall_from_fiq = 0;
-      assign fiq_issued_op = '0;
-      assign fpu_in_op = '0;
-      assign fpu_stall = 0;
-      assign fprf_busy = 0;
-      assign st_rs2_fp_val = '{default: '0};
-    end
-  endgenerate
 
   // --------------------------------------------------------------------------
   // Stage7
@@ -1074,9 +1005,6 @@ module Top (
       .op_feedback(result_op2),
       .bypass_ari_now(result_op_ari),
       .bypass_ari_prev(result_op2[0:NUM_OF_ARI_EXE-1]),
-      .st_rs2_r_en(st_rs2_r_en),
-      .st_rs2_r_idx(st_rs2_r_idx),
-      .st_rs2_fp_val(st_rs2_fp_val),
       .stall_in_from_ldst(stall_from_st8_to_st7_ldst),
       .stall_in_from_csr(stall_from_st8_to_st7_csr),
       .stall_in_from_div(stall_from_st8_to_st7_div),
@@ -1099,11 +1027,11 @@ module Top (
       .op_out_div(result_op_div),
       .flush_in(flush_to_st8),
       .br_update(br_update),
-      .frm_in(frm),
       .stall_out_div(stall_from_st8_to_st7_div)
   );
 
   LSU lsu (
+      .test_active(cache_test.active),
       .clock(cpu_clock),
       .reset(cpu_reset),
       .op_ld_in(op_rs_ready_ld),
@@ -1179,7 +1107,6 @@ module Top (
   always_comb begin
     result_op = '{default: 0};
     misc_ready_csr = 1;
-    misc_ready_fpu = 1;
     for (int unsigned i = 0; i < NUM_OF_ARI_EXE; i++) begin
       result_op[i] = result_op_ari[i];
     end
@@ -1193,25 +1120,14 @@ module Top (
       result_op[FB_ST_BASE+i] = result_op_st[i];
     end
     if (SHARE_MISC_RESULT_PORT) begin
-      // [2026-12-12] DIV, CSR, FPU で1本を共有する. DIVが最優先(DIVは待たない).
+      // [2026-12-12] DIV, CSR で1本を共有する. DIVが最優先(DIVは待たない).
       misc_ready_csr = !result_op_div[0].valid;
-      misc_ready_fpu = !result_op_div[0].valid && !result_op_csr[0].valid;
-      if (!result_op_div[0].valid) begin
-        if (result_op_csr[0].valid) begin
-          result_op[FB_DIV_BASE] = result_op_csr[0];
-        end else begin
-          for (int unsigned i = 0; i < NUM_OF_FPU_EXE; i++) begin
-            if (result_op_fpu[i].valid) result_op[FB_DIV_BASE] = result_op_fpu[i];
-          end
-        end
+      if (!result_op_div[0].valid && result_op_csr[0].valid) begin
+        result_op[FB_DIV_BASE] = result_op_csr[0];
       end
     end else begin
       for (int unsigned i = 0; i < NUM_OF_CSR_EXE; i++) begin
         result_op[FB_CSR_BASE+i] = result_op_csr[i];
-      end
-      // [2026-12-09] FPUの結果は最後.
-      for (int unsigned i = 0; i < NUM_OF_FPU_EXE; i++) begin
-        result_op[FB_FPU_BASE+i] = result_op_fpu[i];
       end
     end
   end
@@ -1279,6 +1195,7 @@ module Top (
       .icache_req_t(icache_req_t),
       .icache_res_t(icache_res_t)
   ) cachesubsystem (
+      .cache_test, .test_rdata,
       .clock(cpu_clock),
       .reset(cpu_reset),
 
@@ -1312,6 +1229,7 @@ module Top (
   // CSRレジスタ
   // --------------------------------------------------------------------------
   CSRRF csrrf (
+      .test_active(cache_test.active),
       .clock(cpu_clock),
       .reset(cpu_reset),
       .renamer_port(csr_renamer_port),
@@ -1320,8 +1238,7 @@ module Top (
       .plic_port(csr_plic_port),
       .clint_port(csr_clint_port),
       .mcycle(mcycle),
-      .minstret(minstret),
-      .frm_out(frm)
+      .minstret(minstret)
   );
 
   // -------------------------------------------------------------------------
@@ -1405,5 +1322,232 @@ module Top (
   end
 
 
+  // --------------------------------------------------------------------------
+  // [2026-12-22] 性能カウンタ (シミュレーション専用. -DPERF_MON で有効).
+  // どこで IPC を失っているかを段ごとに数え,シミュレーション終了時 (final) に表示する.
+  // 数える範囲はリセット解除後ずっと.
+  // --------------------------------------------------------------------------
+`ifdef VERILATOR_COMPILE
+`ifdef PERF_MON
+  localparam int unsigned PM_NF = NUM_OF_FETCH;
+  longint unsigned pm_cycles, pm_retired;
+  // フロントエンド: デコーダに渡した命令数の分布 (デコーダが止まっていないサイクルのみ).
+  longint unsigned pm_fe_hist[PM_NF+1];
+  longint unsigned pm_fe_backpressure;  // デコーダが後段に止められている
+  longint unsigned pm_fe_empty_icache;  // 0命令かつ I$ が要求を受けられない (ミス待ち)
+  longint unsigned pm_fe_empty_redirect;  // 0命令かつ直近 PM_REDIRECT_WIN サイクル以内に向きを変えた
+  longint unsigned pm_fe_empty_other;
+  // リネーム: 1サイクルにリネームした命令数の分布と,止まった理由 (重複あり).
+  longint unsigned pm_rn_hist[PM_NF+1];
+  longint unsigned pm_rn_stall, pm_rn_stall_al, pm_rn_stall_brtag, pm_rn_stall_iiq, pm_rn_stall_lsq;
+  // 発行.
+  longint unsigned pm_iss_ari, pm_iss_ld, pm_iss_st, pm_iss_div, pm_iss_csr;
+  longint unsigned pm_iss_hist[NUM_OF_ARI_ISSUE+NUM_OF_LD_ISSUE+NUM_OF_ST_AMO_ISSUE+1];
+  // コミット.
+  longint unsigned pm_cm_hist[NUM_OF_GRADUATE+1];
+  longint unsigned pm_cm0_al_empty;  // AL が空 (フロントエンドが命令を届けられていない)
+  longint unsigned pm_cm0_head[6];  // 0命令コミットのとき,先頭の種類 (opcode_type_e の順) で未完了
+  longint unsigned pm_cm0_head_done[6];  // 先頭は完了しているがコミットできない (種類別)
+  longint unsigned pm_raw_flush, pm_mispred_flush;  // コミット時の全体 flush (メモリ順序違反 / 未回復の予測ミス)
+  longint unsigned pm_lsq_ld, pm_lsq_st, pm_lsq_fence;  // LSQ満杯の内訳
+  longint unsigned pm_al_occ_sum;
+  // 分岐と全体 flush.
+  longint unsigned pm_br_commit, pm_br_taken, pm_br_mispred, pm_redir_dec, pm_redir_ifq, pm_flush_full;
+  // メモリ (メインメモリへの要求の拍数. I$ は 16B, D$ は 8B 単位).
+  longint unsigned pm_ic_rd, pm_dc_rd, pm_dc_wr, pm_ic_stall, pm_dc_noroom;
+
+  // ロードの発行から結果 (result_op_ld) までのサイクル数. 再発行されたロードは最後の発行から数える.
+  localparam int unsigned PM_LAT_BINS = 34;  // 0..32, 33 = 33以上
+  longint unsigned pm_ld_lat[PM_LAT_BINS];
+  longint unsigned pm_ld_lat_sum, pm_ld_done, pm_ld_replay;
+  longint unsigned pm_ld_issue_cycle[ACTIVELIST_SIZE];
+
+  localparam int unsigned PM_REDIRECT_WIN = 8;
+  int unsigned pm_since_redirect;
+  logic [XLEN-1:0] pm_prev_minstret;
+  always_ff @(posedge cpu_clock) pm_prev_minstret <= cpu_reset ? '0 : minstret.as_uint;
+
+  always_ff @(posedge cpu_clock) begin
+    if (cpu_reset) begin
+      pm_cycles <= 0; pm_retired <= 0;
+      pm_fe_hist <= '{default: 0}; pm_rn_hist <= '{default: 0};
+      pm_iss_hist <= '{default: 0}; pm_cm_hist <= '{default: 0}; pm_cm0_head <= '{default: 0};
+      pm_fe_backpressure <= 0; pm_fe_empty_icache <= 0; pm_fe_empty_redirect <= 0; pm_fe_empty_other <= 0;
+      pm_rn_stall <= 0; pm_rn_stall_al <= 0; pm_rn_stall_brtag <= 0; pm_rn_stall_iiq <= 0; pm_rn_stall_lsq <= 0;
+      pm_iss_ari <= 0; pm_iss_ld <= 0; pm_iss_st <= 0; pm_iss_div <= 0; pm_iss_csr <= 0;
+      pm_cm0_al_empty <= 0; pm_cm0_head_done <= '{default: 0}; pm_al_occ_sum <= 0;
+      pm_raw_flush <= 0; pm_mispred_flush <= 0; pm_lsq_ld <= 0; pm_lsq_st <= 0; pm_lsq_fence <= 0;
+      pm_br_commit <= 0; pm_br_taken <= 0; pm_br_mispred <= 0; pm_redir_dec <= 0; pm_redir_ifq <= 0;
+      pm_flush_full <= 0;
+      pm_ic_rd <= 0; pm_dc_rd <= 0; pm_dc_wr <= 0; pm_ic_stall <= 0; pm_dc_noroom <= 0;
+      pm_since_redirect <= PM_REDIRECT_WIN;
+      pm_ld_lat <= '{default: 0}; pm_ld_lat_sum <= 0; pm_ld_done <= 0; pm_ld_replay <= 0;
+    end else begin : pm_count
+      automatic int unsigned n_fe = 0, n_rn = 0, n_iss = 0, n_cm = 0, n_brc = 0, n_brt = 0;
+      automatic int unsigned free_tags = 0;
+      automatic logic redirect = flush_from_ifq.valid || flush_from_decoder.valid ||
+          br_redirect.valid || flush_from_renamer.valid;
+      for (int unsigned i = 0; i < NUM_OF_LD_ISSUE; i++)
+        if (issued_op_ld[i].valid) pm_ld_issue_cycle[issued_op_ld[i].al_idx] <= pm_cycles;
+      for (int unsigned i = 0; i < NUM_OF_LD_EXE; i++)
+        if (result_op_ld[i].valid) begin
+          automatic longint unsigned lat = pm_cycles - pm_ld_issue_cycle[result_op_ld[i].al_idx];
+          automatic int unsigned bin = lat >= PM_LAT_BINS - 1 ? PM_LAT_BINS - 1 : int'(lat);
+          pm_ld_lat[bin] <= pm_ld_lat[bin] + 1;
+          pm_ld_lat_sum <= pm_ld_lat_sum + lat;
+          pm_ld_done <= pm_ld_done + 1;
+        end
+      pm_ld_replay <= pm_ld_replay + longint'(ld_speculative_feedback_valid);
+      for (int unsigned i = 0; i < PM_NF; i++) begin
+        n_fe += 32'(raw_op[i].valid);
+        n_rn += 32'(renamed_op[i].valid);
+      end
+      for (int unsigned i = 0; i < NUM_OF_GRADUATE; i++) begin
+        n_brc += 32'(is_taken_feedback_to_pred[i].valid);
+        n_brt += 32'(is_taken_feedback_to_pred[i].valid && is_taken_feedback_to_pred[i].taken);
+      end
+      for (int unsigned u = 0; u < NUM_OF_BR_TAGS; u++) free_tags += 32'(!renamer.br_active[u]);
+      // コミット数は Renamer の commit_type から同じサイクルで数える (minstret は1サイクル遅れる).
+      // commit_type_e: 4 = RAW_HAZARD_IN_MEM_ADDR, 6 = COMMIT_MISPREDICTION, 14 = COMMIT_TYPE_NONE.
+      for (int unsigned i = 0; i < NUM_OF_GRADUATE; i++) begin
+        if (int'(renamer.commit_type[i]) != 14) n_cm++;
+        if (int'(renamer.commit_type[i]) == 4) pm_raw_flush <= pm_raw_flush + 1;
+        if (int'(renamer.commit_type[i]) == 6) pm_mispred_flush <= pm_mispred_flush + 1;
+      end
+
+      pm_cycles <= pm_cycles + 1;
+      pm_retired <= pm_retired + longint'(32'(minstret.as_uint - pm_prev_minstret));
+      pm_since_redirect <= redirect ? 0 :
+          (pm_since_redirect < PM_REDIRECT_WIN ? pm_since_redirect + 1 : pm_since_redirect);
+
+      // フロントエンド
+      if (stall_from_st4_to_st3) pm_fe_backpressure <= pm_fe_backpressure + 1;
+      else begin
+        pm_fe_hist[n_fe] <= pm_fe_hist[n_fe] + 1;
+        if (n_fe == 0) begin
+          if (stall_out_from_icache) pm_fe_empty_icache <= pm_fe_empty_icache + 1;
+          else if (redirect || pm_since_redirect < PM_REDIRECT_WIN)
+            pm_fe_empty_redirect <= pm_fe_empty_redirect + 1;
+          else pm_fe_empty_other <= pm_fe_empty_other + 1;
+        end
+      end
+
+      // リネーム
+      pm_rn_hist[n_rn] <= pm_rn_hist[n_rn] + 1;
+      if (stall_from_st5_to_st4 || stall_append_to_al) begin
+        pm_rn_stall <= pm_rn_stall + 1;
+        if (ACTIVELIST_SIZE - 32'(renamer.noei_al) < 2 * NUM_OF_FETCH) pm_rn_stall_al <= pm_rn_stall_al + 1;
+        if (free_tags < 2 * NUM_OF_FETCH) pm_rn_stall_brtag <= pm_rn_stall_brtag + 1;
+        if (stall_from_st6_to_st5) pm_rn_stall_iiq <= pm_rn_stall_iiq + 1;
+        if (stall_append_to_al) begin
+          automatic logic ld_full = 0, st_full = 0;
+          pm_rn_stall_lsq <= pm_rn_stall_lsq + 1;
+          for (int unsigned b = 0; b < NUM_OF_FETCH; b++) begin
+            ld_full |= lsu.ld_free_counter[b] == 0;
+            st_full |= lsu.st_free_counter[b] == 0;
+          end
+          if (ld_full) pm_lsq_ld <= pm_lsq_ld + 1;
+          if (st_full) pm_lsq_st <= pm_lsq_st + 1;
+          if (FENCEQ_SIZE - 32'(lsu.noei_fenceq) <= NUM_OF_FETCH) pm_lsq_fence <= pm_lsq_fence + 1;
+        end
+      end
+
+      // 発行
+      begin
+        automatic int unsigned a = 0, l = 0, s = 0;
+        for (int unsigned i = 0; i < NUM_OF_ARI_ISSUE; i++) a += 32'(issued_op_ari[i].valid);
+        for (int unsigned i = 0; i < NUM_OF_LD_ISSUE; i++) l += 32'(issued_op_ld[i].valid);
+        for (int unsigned i = 0; i < NUM_OF_ST_AMO_ISSUE; i++) s += 32'(issued_op_st_amo[i].valid);
+        n_iss = a + l + s;
+        pm_iss_ari <= pm_iss_ari + longint'(a);
+        pm_iss_ld <= pm_iss_ld + longint'(l);
+        pm_iss_st <= pm_iss_st + longint'(s);
+        pm_iss_div <= pm_iss_div + longint'(issued_op_div[0].valid);
+        pm_iss_csr <= pm_iss_csr + longint'(issued_op_csr[0].valid);
+        pm_iss_hist[n_iss] <= pm_iss_hist[n_iss] + 1;
+      end
+
+      // コミット
+      pm_cm_hist[n_cm > NUM_OF_GRADUATE ? NUM_OF_GRADUATE : n_cm] <=
+          pm_cm_hist[n_cm > NUM_OF_GRADUATE ? NUM_OF_GRADUATE : n_cm] + 1;
+      pm_al_occ_sum <= pm_al_occ_sum + longint'(renamer.noei_al);
+      if (n_cm == 0) begin
+        if (renamer.noei_al == 0) pm_cm0_al_empty <= pm_cm0_al_empty + 1;
+        else begin
+          automatic int unsigned t = int'(COMMON_FUNCS::get_opcode_type(renamer.al_meta_heads[0].opcode));
+          if (renamer.dbg_head_done) pm_cm0_head_done[t] <= pm_cm0_head_done[t] + 1;
+          else pm_cm0_head[t] <= pm_cm0_head[t] + 1;
+        end
+      end
+
+      // 分岐
+      pm_br_commit <= pm_br_commit + longint'(n_brc);
+      pm_br_taken <= pm_br_taken + longint'(n_brt);
+      pm_br_mispred <= pm_br_mispred + longint'(br_redirect.valid);
+      pm_redir_dec <= pm_redir_dec + longint'(flush_from_decoder.valid);
+      pm_redir_ifq <= pm_redir_ifq + longint'(flush_from_ifq.valid);
+      pm_flush_full <= pm_flush_full + longint'(flush_from_renamer.valid);
+
+      // メモリ
+      pm_ic_rd <= pm_ic_rd + longint'(mm_icache_port.req[0].valid && !mm_icache_port.req[0].is_write);
+      pm_dc_rd <= pm_dc_rd + longint'(mm_dcache_port.req[0].valid && !mm_dcache_port.req[0].is_write);
+      pm_dc_wr <= pm_dc_wr + longint'(mm_dcache_port.req[0].valid && mm_dcache_port.req[0].is_write);
+      pm_ic_stall <= pm_ic_stall + longint'(stall_out_from_icache);
+      pm_dc_noroom <= pm_dc_noroom + longint'(stall_out_from_dcache);
+    end
+  end
+  function automatic string pm_pct(longint unsigned n, longint unsigned d);
+    return $sformatf("%12d (%5.1f%%)", n, d == 0 ? 0.0 : 100.0 * $itor(n) / $itor(d));
+  endfunction
+
+  final begin
+    automatic longint unsigned c = pm_cycles;
+    $display("==================== PERF_MON ====================");
+    $display("cycles=%0d retired=%0d IPC=%.3f  AL平均占有=%.1f/%0d", c, pm_retired,
+             c == 0 ? 0.0 : $itor(pm_retired) / $itor(c),
+             c == 0 ? 0.0 : $itor(pm_al_occ_sum) / $itor(c), ACTIVELIST_SIZE);
+    $display("-- frontend (デコーダへの供給. 分母は全サイクル)");
+    $display("  backpressure(後段が詰まり)  %s", pm_pct(pm_fe_backpressure, c));
+    for (int unsigned i = 0; i <= PM_NF; i++) $display("  supply=%0d                    %s", i, pm_pct(pm_fe_hist[i], c));
+    $display("    supply=0 の内訳: I$待ち %s / redirect直後 %s / その他 %s",
+             pm_pct(pm_fe_empty_icache, c), pm_pct(pm_fe_empty_redirect, c), pm_pct(pm_fe_empty_other, c));
+    $display("-- rename");
+    for (int unsigned i = 0; i <= PM_NF; i++) $display("  renamed=%0d                   %s", i, pm_pct(pm_rn_hist[i], c));
+    $display("  stall                        %s", pm_pct(pm_rn_stall, c));
+    $display("    AL満杯 %s / 分岐タグ %s / IIQ満杯 %s / LSQ満杯 %s",
+             pm_pct(pm_rn_stall_al, c), pm_pct(pm_rn_stall_brtag, c), pm_pct(pm_rn_stall_iiq, c), pm_pct(pm_rn_stall_lsq, c));
+    $display("    LSQ満杯の内訳: LDQ %s / STQ %s / FENCEQ %s", pm_pct(pm_lsq_ld, c), pm_pct(pm_lsq_st, c), pm_pct(pm_lsq_fence, c));
+    $display("-- issue (ari/ld/st の合計の分布)");
+    for (int unsigned i = 0; i < $size(pm_iss_hist); i++) $display("  issued=%0d                    %s", i, pm_pct(pm_iss_hist[i], c));
+    $display("  ari=%0d (%.2f/cyc, %0d本) ld=%0d (%.2f/cyc) st=%0d (%.2f/cyc) div=%0d csr=%0d",
+             pm_iss_ari, $itor(pm_iss_ari) / $itor(c), NUM_OF_ARI_ISSUE, pm_iss_ld, $itor(pm_iss_ld) / $itor(c),
+             pm_iss_st, $itor(pm_iss_st) / $itor(c), pm_iss_div, pm_iss_csr);
+    $display("-- load latency (発行→結果, 完了 %0d 件, 平均 %.2f cycle, 投機発行のやり直し %0d 件)", pm_ld_done,
+             pm_ld_done == 0 ? 0.0 : $itor(pm_ld_lat_sum) / $itor(pm_ld_done), pm_ld_replay);
+    for (int unsigned i = 0; i < PM_LAT_BINS; i++)
+      if (pm_ld_lat[i] != 0) $display("  lat=%0d%s %s", i, i == PM_LAT_BINS - 1 ? "+" : "", pm_pct(pm_ld_lat[i], pm_ld_done));
+    $display("-- commit");
+    for (int unsigned i = 0; i <= NUM_OF_GRADUATE; i++) $display("  committed=%0d                 %s", i, pm_pct(pm_cm_hist[i], c));
+    $display("    committed=0 の内訳: AL空 %s", pm_pct(pm_cm0_al_empty, c));
+    $display("      先頭完了済: ALU %s / DIV,MUL %s / LD %s / ST,AMO %s / CSR %s",
+             pm_pct(pm_cm0_head_done[ARITH_OPCODE], c), pm_pct(pm_cm0_head_done[DIV_OPCODE], c), pm_pct(pm_cm0_head_done[LD_OPCODE], c),
+             pm_pct(pm_cm0_head_done[STAMO_OPCODE], c), pm_pct(pm_cm0_head_done[CSR_OPCODE], c));
+    $display("      先頭未完了: ALU %s / DIV,MUL %s / LD %s / ST,AMO %s / CSR %s",
+             pm_pct(pm_cm0_head[ARITH_OPCODE], c), pm_pct(pm_cm0_head[DIV_OPCODE], c), pm_pct(pm_cm0_head[LD_OPCODE], c),
+             pm_pct(pm_cm0_head[STAMO_OPCODE], c), pm_pct(pm_cm0_head[CSR_OPCODE], c));
+    $display("-- branch");
+    $display("  条件分岐コミット=%0d (taken=%0d)  実行段ミス予測=%0d (%.2f%% / %.2f MPKI)", pm_br_commit, pm_br_taken,
+             pm_br_mispred, pm_br_commit == 0 ? 0.0 : 100.0 * $itor(pm_br_mispred) / $itor(pm_br_commit),
+             pm_retired == 0 ? 0.0 : 1000.0 * $itor(pm_br_mispred) / $itor(pm_retired));
+    $display("  decoder修正=%0d ifq修正=%0d 全体flush=%0d (メモリ順序違反=%0d, 未回復の予測ミス=%0d)",
+             pm_redir_dec, pm_redir_ifq, pm_flush_full, pm_raw_flush, pm_mispred_flush);
+    $display("-- memory (メインメモリへの要求拍数)");
+    $display("  I$ read=%0d (~%0d lines)  D$ read=%0d (~%0d lines)  D$ write=%0d", pm_ic_rd, pm_ic_rd * 16 / longint'(ICACHE_CL_SIZE),
+             pm_dc_rd, pm_dc_rd * 8 / longint'(DCACHE_CL_SIZE), pm_dc_wr);
+    $display("  I$ stall %s / D$ noroom %s", pm_pct(pm_ic_stall, c), pm_pct(pm_dc_noroom, c));
+    $display("==================================================");
+  end
+`endif
+`endif
 
 endmodule

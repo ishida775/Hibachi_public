@@ -1,5 +1,7 @@
 # Hibachi 主要モジュールの内部構造
 
+[現行 ASIC 版のパイプライン全体図と段間 FF（2026-12-22）](../パイプライン全体図.md)
+
 Hibachiの命令フェッチからコミット、キャッシュ、仮想記憶、割込みまでを、RTLの保持状態と内部データ経路から読むための解説である。既存の[CPU解説](../CPU解説.md)を入口とし、この別冊では各モジュールを内部ブロックに分解する。
 
 対象は2026年12月5日時点のリポジトリ内のRTL。図の箱は機能上のまとまりであり、独立したSystemVerilogモジュールや1サイクルの段を必ずしも表さない。図中のFF・RAMは保持状態、矢印はデータまたは制御の流れを表す。同期RAMの読出しと、その出力後の組合せ選択は区別する。Mermaid対応のMarkdownプレビューで図を表示できる。
@@ -51,7 +53,7 @@ flowchart TB
   DC <--> MEM
 ```
 
-実行結果は`result_op2`で登録され、PRFの書込み、Renamerの完了記録、IIQのready通知へ分かれる。接続の詳細は[Top.sv](../../src/Top.sv)の`result_op`、`result_op2`、`result_feedback_rd`を追う。
+現行版では、PRFの書込みとRenamerの完了記録は`result_op2`を通り、IIQのbusy解除通知は登録前の`result_op`から生成される。接続の詳細は[Top.sv](../../src/Top.sv)の`result_op`、`result_op2`、`result_feedback_rd`を追う。
 
 ## 設定と識別子
 

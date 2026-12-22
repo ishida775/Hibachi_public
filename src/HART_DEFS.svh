@@ -10,6 +10,13 @@ package HART_DEFS;
   import COMMON_PARAMS::*;
   import CSR_PROPS::*;
 
+  // ASIC external loader. Address is a byte offset within one 16 KiB bank.
+  typedef struct packed {
+    logic active, host, en, we, dmem;
+    logic [13:0] offset;
+    logic [31:0] data;
+  } cache_test_t;
+
   // 命令の種類
   typedef enum logic [7:0] {
     //** RV64I Base Instruction Set **//
@@ -150,69 +157,7 @@ package HART_DEFS;
     SFENCE_VMA = 8'h64,
 
     // デコーダで不正な命令を検知した時用.
-    ILLEGAL_INSTR = 8'h65,
-
-    // [2026-12-09] RV64F Standard Extension (単精度)
-    FADD_S    = 8'h66,
-    FSUB_S    = 8'h67,
-    FMUL_S    = 8'h68,
-    FDIV_S    = 8'h69,
-    FSQRT_S   = 8'h6A,
-    FSGNJ_S   = 8'h6B,
-    FSGNJN_S  = 8'h6C,
-    FSGNJX_S  = 8'h6D,
-    FMIN_S    = 8'h6E,
-    FMAX_S    = 8'h6F,
-    FCVT_W_S  = 8'h70,
-    FCVT_WU_S = 8'h71,
-    FCVT_L_S  = 8'h72,
-    FCVT_LU_S = 8'h73,
-    FMV_X_W   = 8'h74,
-    FEQ_S     = 8'h75,
-    FLT_S     = 8'h76,
-    FLE_S     = 8'h77,
-    FCLASS_S  = 8'h78,
-    FCVT_S_W  = 8'h79,
-    FCVT_S_WU = 8'h7A,
-    FCVT_S_L  = 8'h7B,
-    FCVT_S_LU = 8'h7C,
-    FMV_W_X   = 8'h7D,
-    FMADD_S   = 8'h7E,
-    FMSUB_S   = 8'h7F,
-    FNMSUB_S  = 8'h80,
-    FNMADD_S  = 8'h81,
-    // [2026-12-09] RV64D Standard Extension (倍精度)
-    FADD_D    = 8'h82,
-    FSUB_D    = 8'h83,
-    FMUL_D    = 8'h84,
-    FDIV_D    = 8'h85,
-    FSQRT_D   = 8'h86,
-    FSGNJ_D   = 8'h87,
-    FSGNJN_D  = 8'h88,
-    FSGNJX_D  = 8'h89,
-    FMIN_D    = 8'h8A,
-    FMAX_D    = 8'h8B,
-    FCVT_W_D  = 8'h8C,
-    FCVT_WU_D = 8'h8D,
-    FCVT_L_D  = 8'h8E,
-    FCVT_LU_D = 8'h8F,
-    FMV_X_D   = 8'h90,
-    FEQ_D     = 8'h91,
-    FLT_D     = 8'h92,
-    FLE_D     = 8'h93,
-    FCLASS_D  = 8'h94,
-    FCVT_D_W  = 8'h95,
-    FCVT_D_WU = 8'h96,
-    FCVT_D_L  = 8'h97,
-    FCVT_D_LU = 8'h98,
-    FMV_D_X   = 8'h99,
-    FMADD_D   = 8'h9A,
-    FMSUB_D   = 8'h9B,
-    FNMSUB_D  = 8'h9C,
-    FNMADD_D  = 8'h9D,
-    // 単精度と倍精度の変換.
-    FCVT_S_D  = 8'h9E,
-    FCVT_D_S  = 8'h9F
+    ILLEGAL_INSTR = 8'h65
   } opcode_t;
 
 
@@ -243,9 +188,7 @@ package HART_DEFS;
     LD_OPCODE,
     STAMO_OPCODE,
     CSR_OPCODE,
-    NONE_OPCODE,
-    // [2026-12-09] 浮動小数点のissue queue(FIQ)で発行する命令(FP演算, FP->整数).
-    FP_OPCODE
+    NONE_OPCODE
   } opcode_type_e;
 
   //-------------------------------------
@@ -316,12 +259,10 @@ package HART_DEFS;
     logic rs1_exist;  // rs1が存在するか.リネーミングするかを判別するのに使う.
     logic rs2_exist;
     logic rd_exist;
-    // [2026-12-09] 論理レジスタ番号. F/D拡張ありなら {is_fp, 番号} の6bit.
+    // 論理レジスタ番号.
     logic [LOGREG_IDX_WIDTH-1:0] rs1;
     logic [LOGREG_IDX_WIDTH-1:0] rs2;
     logic [LOGREG_IDX_WIDTH-1:0] rd;
-    logic rs3_exist;  // [2026-12-09] FMA系の3つ目のオペランドがあるか.
-    logic [LOGREG_IDX_WIDTH-1:0] rs3;  // [2026-12-09] FMA系の3つ目のオペランド(常にFPレジスタ).
     logic [XLEN-1:0] imm;
     logic pred_taken;
     logic btb_hit;
@@ -355,8 +296,6 @@ package HART_DEFS;
     logic [$clog2(NUM_OF_PHYREGS)-1:0] rs1;
     logic [$clog2(NUM_OF_PHYREGS)-1:0] rs2;
     logic [$clog2(NUM_OF_PHYREGS)-1:0] rd;
-    logic rs3_exist;  // [2026-12-09] FMA系の3つ目のオペランドがあるか.
-    logic [$clog2(NUM_OF_PHYREGS)-1:0] rs3;  // [2026-12-09] FMA系の3つ目のオペランドの物理レジスタ.
     logic [XLEN-1:0] imm;
     logic [$clog2(ACTIVELIST_SIZE)-1:0] al_idx;
     // [2026-12-07] 分岐マスク.
@@ -364,11 +303,6 @@ package HART_DEFS;
     logic is_br;  // 分岐タグを持つ命令(条件分岐,JALR)なら1.
     logic [BR_TAG_WIDTH-1:0] br_tag;  // is_brのときの自分のタグ.
   } vuop_front_t;
-
-  // [2026-12-09] 物理レジスタのタグが浮動小数点(FPRF)のものか(MSBが1).
-  function automatic logic is_fp_tag(input logic [$clog2(NUM_OF_PHYREGS)-1:0] tag);
-    return HAS_FPU && (32'(tag) >= NUM_OF_INT_PHYREGS);
-  endfunction
 
   // レジスタファイル以降のuop
   // vuop_front_tにレジスタの内容(XLEN bit)が入ってる.
@@ -420,24 +354,7 @@ package HART_DEFS;
     br_mask_t br_mask;  // この命令より古い未解決分岐のタグ.
     logic is_br;  // 分岐タグを持つ命令(条件分岐,JALR)なら1.
     logic [BR_TAG_WIDTH-1:0] br_tag;  // is_brのときの自分のタグ.
-    // [2026-12-09] 浮動小数点演算の例外フラグ(NV,DZ,OF,UF,NX). コミット時にfflagsへORする. FP以外は0.
-    logic [4:0] fflags;
   } vuop_result_t;
-
-  // [2026-12-09] FPRF => FPU の命令(レジスタの値と,解決済みの丸めモードを持つ).
-  typedef struct packed {
-    logic valid;
-    opcode_t opcode;
-    logic [VADDR_WIDTH-1:0] op_addr;
-    logic rd_exist;
-    logic [$clog2(NUM_OF_PHYREGS)-1:0] rd;  // 書き込み先(FPの命令はFPのタグ, FP->整数の命令は整数のタグ).
-    logic [2:0] rm;  // 丸めモード(DYNはfrmに置き換え済み).
-    logic [XLEN-1:0] rs1_val;
-    logic [XLEN-1:0] rs2_val;
-    logic [XLEN-1:0] rs3_val;  // FMA系の3つ目のオペランド.
-    logic [$clog2(ACTIVELIST_SIZE)-1:0] al_idx;
-    br_mask_t br_mask;  // この命令より古い未解決分岐のタグ.
-  } fp_uop_t;
 
 
   // btb,predictor => ifq

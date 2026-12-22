@@ -14,29 +14,22 @@
 `ifdef FPGA_COMPILE
 `HIBACHI_CONFIG_ERROR("ASIC_COMPILE and FPGA_COMPILE are mutually exclusive")
 `endif
-`ifdef VERILATOR_COMPILE
-`define ASIC_VERILATOR_COMPILE
-`else
-`define ASIC_SYNTH_COMPILE
-`endif
 `elsif FPGA_COMPILE
-`ifdef VERILATOR_COMPILE
-`define FPGA_VERILATOR_COMPILE
-`else
-`define FPGA_SYNTH_COMPILE
-`endif
 `else
 `HIBACHI_CONFIG_ERROR("Define either ASIC_COMPILE or FPGA_COMPILE")
 `endif
 `undef HIBACHI_CONFIG_ERROR
 
-// 旧来の名前. FPGA向けにVivadoで合成する場合（FPGA_SYNTH_COMPILE）と同じ意味.
-// 実機向けIOの切り替えには`ifndef VERILATOR_COMPILEを使う.
-`ifdef FPGA_SYNTH_COMPILE
-`ifndef VIVADO_COMPILE
-`define VIVADO_COMPILE
-`endif
-`endif
+// FPGA_COMPILE はシミュレーションでも定義される.
+// 実機だけで有効にするコードは, さらに`ifndef VERILATOR_COMPILEで囲む.
+
+// -----------------------------------
+// 機能の切り替え
+// -----------------------------------
+// load wait table (IntIssueQueue.sv). 一度メモリ順序違反を起こしたロードを, ALの先頭に来るまで
+// 発行させない. 既定では無効 (CoreMark で無効の方が IPC が 1.25 -> 1.44 と高かった).
+// 使うときはこの行を有効にするか, ビルド時に -DUSE_LWT を付ける.
+// `define USE_LWT
 
 
 
@@ -140,14 +133,18 @@ package COMMON_PARAMS;
   // KV260 PL0: RPLL / 25 (Vivado の ACT_FREQMHZ = 39.999599)
   localparam int unsigned CLK_HZ = 39_999_599;
 `else
-  localparam int unsigned CLK_HZ = 17_856_964;
+  localparam int unsigned CLK_HZ = 200_000_000;
 `endif
 
   // --------------------------------
   // 基礎設定
   // --------------------------------
   // 1サイクルでフェッチする命令の数.
+`ifdef ASIC_COMPILE
+  localparam int unsigned NUM_OF_FETCH = 4;
+`else
   localparam int unsigned NUM_OF_FETCH = 2;
+`endif
   localparam int unsigned NUM_OF_INSTR_IN_FETCH = NUM_OF_FETCH;
 
   // SV39
@@ -230,13 +227,8 @@ package COMMON_PARAMS;
   localparam int unsigned WORD_SIZE = 32;
   localparam int unsigned DWORD_SIZE = 64;
 
-  // [2026-12-09] F/D拡張(浮動小数点)を持つか. 0にすると浮動小数点関係の回路を全て持たない.
-  localparam bit HAS_FPU = 0;
-
-  // 整数の論理レジスタの数.
-  localparam int unsigned NUM_OF_INT_LOGREGS = 32;
-  // 論理レジスタの数. F/D拡張ありなら {is_fp, 番号} の6bitで,0..31が整数(x),32..63が浮動小数点(f).
-  localparam int unsigned NUM_OF_LOGREGS = HAS_FPU ? 2 * NUM_OF_INT_LOGREGS : NUM_OF_INT_LOGREGS;
+  // 論理レジスタの数.
+  localparam int unsigned NUM_OF_LOGREGS = 32;
   // 論理レジスタ番号のビット幅.
   localparam int unsigned LOGREG_IDX_WIDTH = $clog2(NUM_OF_LOGREGS);
 
@@ -251,7 +243,11 @@ package COMMON_PARAMS;
   // 分岐先予測器のエントリ数。2の累乗を指定する。
   localparam int unsigned BTB_ENTRIES = 512;
   // [2026-12-07] マイクロBTB(uBTB)のエントリ数. st1で組み合わせ回路で引き,taken分岐の1サイクルの空きを無くす.
+`ifdef ASIC_COMPILE
+  localparam int unsigned UBTB_ENTRIES = 64;
+`else
   localparam int unsigned UBTB_ENTRIES = 16;
+`endif
   // RAS(Return Address Stack)のエントリ数.2の累乗を指定する.
   // デコード段で投機的に更新するスタックと,コミット時に更新するスタックの2本を持つ.
   localparam int unsigned RAS_ENTRIES = 16;
@@ -264,7 +260,11 @@ package COMMON_PARAMS;
   // 分岐はrename時にタグを1つ受け取り,後続の命令は「自分より古い未解決分岐」のビットマスクを持つ.
   // 予測ミスが判明したら,そのビットを持つ命令だけを各モジュールで消す.
   // タグが足りなければrenameを止める.
+`ifdef ASIC_COMPILE
+  localparam int unsigned NUM_OF_BR_TAGS = 32;
+`else
   localparam int unsigned NUM_OF_BR_TAGS = 8;
+`endif
   localparam int unsigned BR_TAG_WIDTH = $clog2(NUM_OF_BR_TAGS);
 
   // Active Listのサイズ(=最大in flight数)
@@ -274,19 +274,14 @@ package COMMON_PARAMS;
 `else
   localparam bit USE_EXT_LINK = 0;
 `endif
-  localparam int unsigned ACTIVELIST_SIZE = USE_EXT_LINK ? 32 : 16;
+
+  localparam int unsigned ACTIVELIST_SIZE = USE_EXT_LINK ? 64 : 16;
 
 
   // 物理レジスタの数.
   // arithmetic register と robが別々ではなく,一つの物理レジスタになっているタイプなので,
   // 物理レジスタの数 >= activelistのサイズ + 論理レジスタの数 である必要がある.
-  // [2026-12-09] 整数の物理レジスタの数(INTPRFの大きさ). 2の累乗であること.
-  localparam int unsigned NUM_OF_INT_PHYREGS = ACTIVELIST_SIZE + NUM_OF_INT_LOGREGS;
-  // 物理レジスタの数(タグの空間). F/D拡張ありなら,整数とFPで同じ数を持ち,タグのMSBが1ならFP(FPRF)のレジスタ.
-  localparam int unsigned NUM_OF_PHYREGS = HAS_FPU ? 2 * NUM_OF_INT_PHYREGS : NUM_OF_INT_PHYREGS;
-  localparam int unsigned PHYREGS_IDX_WIDTH = $clog2(NUM_OF_PHYREGS);
-  // 整数の物理レジスタ番号のビット幅(INTPRF/FPRFのインデックス).
-  localparam int unsigned INT_PHYREGS_IDX_WIDTH = $clog2(NUM_OF_INT_PHYREGS);
+  localparam int unsigned NUM_OF_PHYREGS = ACTIVELIST_SIZE + NUM_OF_LOGREGS;
 
 
   // アドレス変換を行わない場合(テスト用)
@@ -312,10 +307,10 @@ package COMMON_PARAMS;
   // Int Issue Queue
   // --------------------------------------------------------------
   // iiq自体のサイズ.バンク単位なので,収容できる命令の数は IIQ_SIZE * NUM_OF_FETCH になる.
-  localparam int unsigned IIQ_SIZE = 8;
+  localparam int unsigned IIQ_SIZE = USE_EXT_LINK ? 16 : 8;
   // 発行数
   // localparam int unsigned NUM_OF_ARI_ISSUE = 1;
-  localparam int unsigned NUM_OF_ARI_ISSUE = 2;
+  localparam int unsigned NUM_OF_ARI_ISSUE = USE_EXT_LINK ? 3 : 2;
   localparam int unsigned NUM_OF_DIV_ISSUE = 1;
 
   localparam int unsigned NUM_OF_CSR_ISSUE = 1;
@@ -338,43 +333,29 @@ package COMMON_PARAMS;
   // ここの値はNUM_OF_LD_ISSUEやNUM_OF_ST_AMO_ISSUEの値に合わせるのが望ましいが,別にそうしなくても動くは動く.
   // NUM_OF_ST_EXE=NUM_OF_ST_AMO_ISSUEにすることに若干違和感があったのでこうしている.
   // amoの実行はldとstの実行に按分されるので.
-  localparam int unsigned NUM_OF_LD_EXE = 1;
+  localparam int unsigned NUM_OF_LD_EXE = NUM_OF_LD_ISSUE;
   localparam int unsigned NUM_OF_ST_EXE = 1;
 
   // ld,stにしろmmioはalの先頭でないと実行されないので,2つ以上が同時に実行されることはない.
   // localparam int unsigned NUM_OF_MMIO_EXE = 1;
 
   // 実行ユニットの出力ポートの合計が最大のフィードバック数.
-  // [2026-12-09] FPUの実行数(F/D拡張なしなら0).
-  localparam int unsigned NUM_OF_FPU_EXE = HAS_FPU ? 1 : 0;
-  // [2026-12-12] DIV(乗算,FpConvert含む), CSR, FPU の結果で1本のフィードバック(=PRFの書き込みポート,
-  // IQのwakeup,ALへの完了通知)を共有するか. どれも1命令ずつ処理する低頻度のユニットなので,
-  // 共有してもほとんど性能が落ちない. 同じサイクルに重なったら DIV > CSR > FPU の順に通し,
-  // CSRとFPUは結果を保持して待つ(Top.svのmisc_ready_csr/misc_ready_fpu).
+  // [2026-12-12] DIV(乗算含む), CSR の結果で1本のフィードバック(=PRFの書き込みポート,
+  // IQのwakeup,ALへの完了通知)を共有するか. どちらも1命令ずつ処理する低頻度のユニットなので,
+  // 共有してもほとんど性能が落ちない. 同じサイクルに重なったら DIV > CSR の順に通し,
+  // CSRは結果を保持して待つ(Top.svのmisc_ready_csr).
   // NUM_OF_DIV_EXE == NUM_OF_CSR_EXE == 1 を前提にする.
   localparam bit SHARE_MISC_RESULT_PORT = 1;
-  // フィードバックの並び: ALU, DIV, LD, ST, CSR, FPU.
-  // SHARE_MISC_RESULT_PORT のときは ALU, DIV(=CSR=FPU), LD, ST.
+  // フィードバックの並び: ALU, DIV, LD, ST, CSR.
+  // SHARE_MISC_RESULT_PORT のときは ALU, DIV(=CSR), LD, ST.
   localparam int unsigned NUM_OF_RESULT_FEEDBACKS = SHARE_MISC_RESULT_PORT
           ? NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE
-          : NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE +  NUM_OF_CSR_EXE + NUM_OF_FPU_EXE;
+          : NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE + NUM_OF_CSR_EXE;
   // 各実行ユニットのフィードバックの先頭番号.
   localparam int unsigned FB_DIV_BASE = NUM_OF_ARI_EXE;
   localparam int unsigned FB_LD_BASE = FB_DIV_BASE + NUM_OF_DIV_EXE;
   localparam int unsigned FB_ST_BASE = FB_LD_BASE + NUM_OF_LD_EXE;
   localparam int unsigned FB_CSR_BASE = SHARE_MISC_RESULT_PORT ? FB_DIV_BASE : FB_ST_BASE + NUM_OF_ST_EXE;
-  localparam int unsigned FB_FPU_BASE = SHARE_MISC_RESULT_PORT ? FB_DIV_BASE : FB_CSR_BASE + NUM_OF_CSR_EXE;
-  // --------------------------------------------------------------
-  // [2026-12-09] FP Issue Queue
-  // --------------------------------------------------------------
-  // FIQ(浮動小数点演算命令のin-orderのキュー)のエントリ数.
-  localparam int unsigned FIQ_SIZE = 8;
-  // [2026-12-12] FPRFのうちFPUのオペランド(rs1,rs2,rs3)を読むポートの数(1〜3).
-  // 3未満なら,必要なオペランドを複数サイクルに分けて読む(FPUは1命令ずつ処理するのでポートは空いている).
-  //   1: 2オペランドの命令は+1サイクル, FMADD等(3オペランド)は+2サイクル.
-  //   2: FMADD等だけ+1サイクル.  3: 追加サイクル無し.
-  localparam int unsigned NUM_OF_FPRF_FPU_READ_PORT = 1;
-
 
   // --------------------------------------------------------------=
   // LSU
@@ -400,9 +381,9 @@ package COMMON_PARAMS;
   // ------------------------------------------------
   // TODO* ページサイズとcl,setの関係を注意.ICACHE_CL_SIZE*NUM_OF_ICACHE_SETS <= 4KiB
   // まあdcacheは実質的にviptでなくpiptなのでページサイズ超えても問題は無いかも?
-  // DCacheのway数を4にするとエラー??
-  // [2026-12-15] ASIC(外部リンク)でのミスの多さを減らすため 2->16 way (8倍, 64KB). セット数はVIPTの制約で増やせない.
-  // pentium2,3が両方ともl1cacheが16KiBなのでそれと同じくらい
+  // ASIC: 4 way * 128 set * 32 B = 16 KiB。way数で容量を決め,既存SRAMの形状を維持する。
+  //   [2026-12-22] 32 KiB (8 way) から半分にした. テストモードの I$ 領域 (16 KiB) と一致する.
+  // FPGA: 2 way * 128 set * 32 B = 8 KiB。
   localparam int unsigned NUM_OF_ICACHE_WAYS = USE_EXT_LINK ? 4 : 2;
   localparam int unsigned NUM_OF_ICACHE_SETS = 128;
   localparam int unsigned ICACHE_CL_SIZE = 32;
@@ -410,13 +391,14 @@ package COMMON_PARAMS;
   localparam int unsigned ICACHE_REQQ_SIZE = 2;
   localparam int unsigned ICACHE_AQ_SIZE = 2;
 
-  localparam int unsigned NUM_OF_DCACHE_WAYS = 2;
-  // 2 wayのまま、ASICは64 KiB、FPGAは32 KiB。
+  localparam int unsigned NUM_OF_DCACHE_WAYS = USE_EXT_LINK ? 4 : 2;
+  // ASIC: 4 way * 256 set * 32 B = 32 KiB。FPGA: 2 wayで16 KiB。
   localparam int unsigned NUM_OF_DCACHE_SETS = USE_EXT_LINK ? 256 : 256;
   localparam int unsigned DCACHE_CL_SIZE = 32;
   // [2026-12-15] 2->8. ASIC(外部リンク)で複数のミスを同時に処理するため.
   localparam int unsigned NUM_OF_DCACHE_MSHR = 8;
-  localparam int unsigned DCACHE_REQQ_SIZE = 2;
+  // Cacheの空き判定には同時要求数（ASICはロード2＋ストア1）以上の深さが必要。
+  localparam int unsigned DCACHE_REQQ_SIZE = USE_EXT_LINK ? 4 : 2;
   localparam int unsigned DCACHE_AQ_SIZE = 4;
 
 

@@ -1,8 +1,6 @@
 
 `timescale 1ns / 1ps
 // 整数レジスタのissue queue
-//
-// TODO:bank_idx = al_idx[BANK_IDX_WIDHT-1:0] とする.これはLSUでも同様のバンクの分け方を行うことで,lsuがバンク化できるようになるから.
 
 `include "HART_DEFS.svh"
 `include "COMMON_PARAMS.svh"
@@ -13,6 +11,8 @@ module IntIssueQueue
   import COMMON_PARAMS::*;
   import COMMON_FUNCS::*;
 #(
+    parameter int unsigned LWT_CLEAR_BITS = USE_EXT_LINK ? 8 : 11,
+    parameter bit OLDEST_FIRST = USE_EXT_LINK
 ) (
     input logic clock,
     input logic reset,
@@ -70,7 +70,7 @@ module IntIssueQueue
   localparam int unsigned IIQ_IDX_WIDTH = $clog2(IIQ_SIZE);
 
   // st/ld命令でwar違反をしたldを一時的にiiqにとどめておくためにテーブルで管理する.
-  localparam int unsigned NUM_OF_LWT_SETS = 64;
+  localparam int unsigned NUM_OF_LWT_SETS = USE_EXT_LINK ? 1024 : 64;
   localparam int unsigned LWT_SET_IDX_WIDTH = $clog2(NUM_OF_LWT_SETS);
   // opは4byte単位なので下2bitは切り捨て
   localparam int unsigned LWT_IDX_LSB = 2;
@@ -150,6 +150,7 @@ module IntIssueQueue
           .r_data(iiq_data_r_data_bit[iiq_data_bank_idx]),
           .w_en(iiq_data_w_en[iiq_data_bank_idx]),
           .w_ram_idx(iiq_data_w_idx[iiq_data_bank_idx]),
+          .w_mask('1),
           .w_data(iiq_data_w_data_bit[iiq_data_bank_idx])
       );
     end
@@ -218,14 +219,16 @@ module IntIssueQueue
   // とりあえずダイレクトマップで作ったけど,本当は4wayとかで作ったほうがいいかも.
   // ただ,別に予測ミスってもin order で発行されるだけだしそこまでのペナルティじゃないからこのままダイレクトマップでもいいかも.
   // op_addrの下位ビットでインデックスを決定する.
+  // [2026-12-22] 既定では使わない (USE_LWT を定義したときだけ有効). CoreMark では
+  // 先頭まで待たせる損失が順序違反の flush の削減より大きく, 無効の方が IPC が約15%高かった.
   logic lwt[NUM_OF_LWT_SETS];
 
   // 今回のサイクルでlwtをアップデートするか.
   logic update_lwt;
   logic update_lwt_next;
 
-  logic [10:0] lwt_counter;
-  logic [10:0] lwt_counter_next;
+  // 2**LWT_CLEAR_BITS サイクルごとにロードの待機履歴をクリアする。
+  logic [LWT_CLEAR_BITS-1:0] lwt_counter;
 
   // ----------------------------------------------------------------------------
   // pc_talbe
@@ -261,6 +264,41 @@ module IntIssueQueue
 
 
 
+  // LSUとバンクを揃えるため、ロード・ストア・AMOの割り当てを先に確保する。
+  logic [BANK_IDX_WIDTH-1:0] dispatch_bank[NUM_OF_FETCH];
+  logic dispatch_valid[NUM_OF_FETCH];
+  always_comb begin
+    logic [NUM_OF_BANK-1:0] reserved;
+    logic [BANK_IDX_WIDTH-1:0] rank[NUM_OF_BANK];
+    int unsigned slot;
+    reserved = '0;
+    for (int i = 0; i < NUM_OF_FETCH; i++) begin
+      dispatch_valid[i] = op_in[i].valid && !br_killed(op_in[i].br_mask, br_update);
+      dispatch_bank[i] = op_in[i].al_idx[BANK_IDX_WIDTH-1:0];
+      if (dispatch_valid[i] && get_opcode_type(op_in[i].opcode) inside {LD_OPCODE, STAMO_OPCODE})
+        reserved[dispatch_bank[i]] = 1;
+    end
+
+    // 未予約バンクを空きの多い順に順位付け。同数ならバンク番号の小さい方を優先。
+    for (int b = 0; b < NUM_OF_BANK; b++) begin
+      rank[b] = '0;
+      for (int j = 0; j < NUM_OF_BANK; j++) begin
+        if (!reserved[j] && (noei_freelist[j] > noei_freelist[b] ||
+            (noei_freelist[j] == noei_freelist[b] && j < b))) rank[b]++;
+      end
+    end
+
+    slot = 0;
+    for (int i = 0; i < NUM_OF_FETCH; i++) begin
+      if (dispatch_valid[i] && !reserved[dispatch_bank[i]]) begin
+        for (int b = 0; b < NUM_OF_BANK; b++) begin
+          if (!reserved[b] && rank[b] == BANK_IDX_WIDTH'(slot)) dispatch_bank[i] = BANK_IDX_WIDTH'(b);
+        end
+        slot++;
+      end
+    end
+  end
+
   always_comb begin
 
     // iiq_meta,bt
@@ -286,12 +324,8 @@ module IntIssueQueue
     iiq_data_w_idx = '{default: 0};
     iiq_data_w_data_strc = '{default: 0};
     for (int unsigned i = 0; i < NUM_OF_FETCH; i++) begin
-      // 入ってくるもののal_idxは連番なので,bank_idxに被りは無い.
-      automatic logic [BANK_IDX_WIDTH-1:0] bank_idx = op_in[i].al_idx[BANK_IDX_WIDTH-1:0];
-      // [2026-12-07] このサイクルでkillされる命令は取り込まない.
-      // [2026-12-09] 浮動小数点演算(FP_OPCODE)はFIQで発行するので取り込まない(btの更新だけ行う).
-      if (op_in[i].valid && !br_killed(op_in[i].br_mask, br_update) &&
-          get_opcode_type(op_in[i].opcode) != FP_OPCODE) begin
+      automatic logic [BANK_IDX_WIDTH-1:0] bank_idx = dispatch_bank[i];
+      if (dispatch_valid[i]) begin
         // iiq_dataへの書き込み.
         iiq_data_w_en[bank_idx] = 1;
         iiq_data_w_idx[bank_idx] = alloc_idx[bank_idx];
@@ -320,9 +354,8 @@ module IntIssueQueue
         };
 
       end
-      // btの更新. [2026-12-09] FIQへ行く命令のrdも,この後の整数命令(FPのストアなど)が待つので立てる.
-      if (op_in[i].valid && !br_killed(op_in[i].br_mask, br_update) &&
-          op_in[i].rd_exist && op_in[i].rd != 0) begin
+      // btの更新.
+      if (dispatch_valid[i] && op_in[i].rd_exist && op_in[i].rd != 0) begin
         bt_next[op_in[i].rd] = 1;
       end
     end
@@ -453,16 +486,39 @@ module IntIssueQueue
       end
 
 
-      // iiq_issue_rpの更新
-      // iiqを最大でバンクごとに4つまで探索し,発行可能なrpで止まる.
-      // 基本的にrpの更新では,このサイクルで成立するならば次のサイクルでも成立する条件のみで照合を行う.
-      // よってstall信号などは,実際にiiq_data_r_enとかを作る方の処理で照会する.
-      begin
+      if (OLDEST_FIRST) begin
+        // 各バンクで発行可能な最古の命令を選ぶ。実行ポートの調停は従来どおり。
+        // ALは2のべき乗なので、先頭からの距離はポインタ幅で折り返す。
+        for (int b = 0; b < NUM_OF_BANK; b++) begin
+          typedef struct packed {
+            logic blocked;
+            logic [AL_IDX_WIDTH-1:0] distance;
+            logic [IIQ_IDX_WIDTH-1:0] idx;
+          } candidate_t;
+          automatic candidate_t tree[1:2*IIQ_SIZE-1];
+          for (int i = 0; i < IIQ_SIZE; i++) begin
+            automatic iiq_meta_t ent = iiq_meta_next[b][i];
+            automatic logic at_head = ent.al_idx == al_rp;
+            automatic logic ready = ent.valid &&
+                (!ent.rs1_exist || !bt_wake[ent.rs1]) &&
+                (!ent.rs2_exist || !bt_wake[ent.rs2]) &&
+                (ent.op_type != CSR_OPCODE || at_head) &&
+                (ent.op_type != LD_OPCODE || !lwt[ent.lwt_idx] || at_head);
+            tree[IIQ_SIZE+i] = '{blocked: !ready, distance: ent.al_idx - al_rp, idx: IIQ_IDX_WIDTH'(i)};
+          end
+          // 比較段数をlog2(IIQ_SIZE)に抑える。
+          for (int i = IIQ_SIZE - 1; i > 0; i--) begin
+            tree[i] = tree[2*i] < tree[2*i+1] ? tree[2*i] : tree[2*i+1];
+          end
+          iiq_issue_valid_next[b] = !tree[1].blocked;
+          iiq_issue_rp_next[b] = tree[1].idx;
+        end
+      end else begin
         automatic iiq_meta_t iiq_ent;
         automatic logic csr_issue_avail = 0;
         automatic logic ld_issue_avail = 0;
 
-        // iiq_issue_rp_nextは使用していなくても次に行く方式.
+        // ラウンドロビンでは前回の候補の次から探す。
         iiq_issue_valid_next = '{default: 0};
         iiq_issue_rp_next = iiq_issue_rp;
 
@@ -475,9 +531,8 @@ module IntIssueQueue
             csr_issue_avail = iiq_ent.op_type != CSR_OPCODE || (iiq_ent.al_idx == al_rp);
             // ldの場合の発行可能かの条件
             ld_issue_avail = iiq_ent.op_type != LD_OPCODE || (!lwt[iiq_ent.lwt_idx] || al_rp == iiq_ent.al_idx);
-            // ld_issue_avail = 1;
             // 発行可能であれば,そこでrpの更新を終了する.
-            if(iiq_ent.valid && (!iiq_ent.rs1_exist || !bt_wake[iiq_ent.rs1]) && (!iiq_ent.rs2_exist || !bt_wake[iiq_ent.rs2]) 
+            if(iiq_ent.valid && (!iiq_ent.rs1_exist || !bt_wake[iiq_ent.rs1]) && (!iiq_ent.rs2_exist || !bt_wake[iiq_ent.rs2])
               && csr_issue_avail && ld_issue_avail)begin
               iiq_issue_valid_next[bank_idx] = 1;
               break;
@@ -561,8 +616,6 @@ module IntIssueQueue
       // [2026-12-07] 発行済みでもこのサイクルにkillされるものは出さない.
       if (op_iiq_meta[bank_idx].valid && !br_killed(op_iiq_meta[bank_idx].br_mask, br_update)) begin
         op = '{
-        rs3_exist: 0,  // [2026-12-09] IIQの命令はrs3を使わない.
-        rs3: 0,
             valid: 1,
             opcode: iiq_data_r_data_strc[bank_idx].opcode,
             op_addr: iiq_data_r_data_strc[bank_idx].op_addr,
@@ -676,9 +729,13 @@ module IntIssueQueue
       if (lwt_counter == 0) begin
         lwt <= '{default: 0};
       end else begin
+        // [2026-12-22] lwt は USE_LWT (COMMON_PARAMS.svh) を定義したときだけ使う.
+        // 定義しないときは lwt が常に 0 で, ロードは常に投機的に発行する.
+`ifdef USE_LWT
         if (update_lwt) begin
           lwt[pt_r_data[0][LWT_IDX_MSB:LWT_IDX_LSB]] <= 1;
         end
+`endif
       end
 
       // bt

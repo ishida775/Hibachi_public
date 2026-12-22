@@ -221,6 +221,7 @@ module fpga_top (
   device_res_t ext_dev_res;
   logic hid_irq;
   CoreSystem system_i (
+      .cache_test('0), .test_rdata(),
       .clock(cpu_clock),
       .reset(cpu_reset),
       .mm_icache_port,

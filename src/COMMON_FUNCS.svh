@@ -304,28 +304,6 @@ package COMMON_FUNCS;
       end
 
       // -------------------------------
-      // [2026-12-09] 整数->浮動小数点(整数レジスタを読む). DIVのポートのFpConvertで実行する.
-      // -------------------------------
-      FCVT_S_W, FCVT_S_WU, FCVT_S_L, FCVT_S_LU, FMV_W_X,
-      FCVT_D_W, FCVT_D_WU, FCVT_D_L, FCVT_D_LU, FMV_D_X: begin
-        get_opcode_type = DIV_OPCODE;
-      end
-
-      // -------------------------------
-      // [2026-12-09] 浮動小数点演算, 浮動小数点->整数. FIQで発行してFPUで実行する.
-      // (FLW/FLD/FSW/FSDはLWU/LD/SW/SDとしてデコードされる)
-      // -------------------------------
-      FADD_S, FSUB_S, FMUL_S, FDIV_S, FSQRT_S, FSGNJ_S, FSGNJN_S, FSGNJX_S, FMIN_S, FMAX_S,
-      FCVT_W_S, FCVT_WU_S, FCVT_L_S, FCVT_LU_S, FMV_X_W, FEQ_S, FLT_S, FLE_S, FCLASS_S,
-      FMADD_S, FMSUB_S, FNMSUB_S, FNMADD_S,
-      FADD_D, FSUB_D, FMUL_D, FDIV_D, FSQRT_D, FSGNJ_D, FSGNJN_D, FSGNJX_D, FMIN_D, FMAX_D,
-      FCVT_W_D, FCVT_WU_D, FCVT_L_D, FCVT_LU_D, FMV_X_D, FEQ_D, FLT_D, FLE_D, FCLASS_D,
-      FMADD_D, FMSUB_D, FNMSUB_D, FNMADD_D,
-      FCVT_S_D, FCVT_D_S: begin
-        get_opcode_type = FP_OPCODE;
-      end
-
-      // -------------------------------
       // それ以外
       // -------------------------------
       FENCE, FENCE_TSO, PAUSE,

@@ -82,14 +82,42 @@ $ make linux_hex
 ```
 ### Linux デスクトップを開く
 
-リポジトリのルートで次のどちらかを実行します。どちらも Linux イメージをビルドし、Tk（`wish`）のウィンドウを開きます。X ディスプレイが必要です。
+リポジトリのルートで次のどれかを実行します。どれも Linux イメージを作り、ウィンドウを開きます。X ディスプレイが必要です。
+
+- `make linux_play` は QEMU でデスクトップとゲームを普通に操作する場合に使います（Python の `tkinter` と `PIL` が必要）。キーボードとマウスがそのまま届きます。カーネルは `make linux_hex` で一度ビルドしたものを使います。
 
 - `make desktop` は QEMU（`qemu-system-riscv64`）で操作する場合に使います。
 - `make desktop-rtl` は Verilator で Hibachi の ASIC コア、外部 FPGA、VGA 出力を検証する場合に使います。起動に十数分、切り替えにも時間がかかります。
 
-Linux の `/init`（`test/linux/gui.c`）が 640×480 の RGB565 画像を `/dev/fb0` に描きます。ビューアはクリックやキー入力をシリアルコンソールのコマンドに変換し、描画ハッシュを照合した画面を表示します。
+Linux の `/init`（`test/linux/gui.c`）が 640×480 の RGB565 画像を `/dev/fb0` に描きます。`make desktop` と `make desktop-rtl` のビューアは、クリックやキー入力をシリアルコンソールの行コマンドに変換し、1行ごとに描画ハッシュを照合した画面を表示します。
 
-下のドックをクリックするか Ctrl と数字キーを同時に押します。0 は壁紙、1 はアプリ一覧、2 はシステム情報、3 はメモ帳です。メモ帳ではウィンドウ下の入力欄に半角英数字・記号を最大 39 文字入力して Enter を押します。直近 6 行をメモリ上に保持し、`:clear` で消去します。数字 0〜3 の単独入力は画面切り替え用です。
+アプリはそれぞれウィンドウで開きます。
+
+| 操作 | 動作 |
+|---|---|
+| タスクバーをクリック / Ctrl+0〜6 | アプリを開く（0 は全部しまう）。手前のアプリをもう一度クリックするとしまう |
+| 題名の帯をドラッグ | ウィンドウを動かす |
+| ウィンドウをクリック | 手前に出す。キーボードは手前のウィンドウに届く |
+| 題名の右の `_` / `□` / `x` | しまう / ゲームを全画面にする / 閉じる |
+| Esc | 全画面をやめる、ゲームを閉じる、またはウィンドウをしまう |
+
+- **Files**（エクスプローラー）: ダブルクリックでフォルダやファイルを開きます。ファイルの中身は先頭 64 KB までをテキストか 16 進で表示します。フォルダの作成、名前の変更、削除ができます（フォルダは空のときだけ削除可）。
+- **Terminal**: 小さなシェル（`test/linux/sh.c`）が動きます。パイプ、`>` `>>` `<`、`;` `&&` `||` `&`、変数、Ctrl+C、上下キーの履歴が使えます。コマンドは `help` で一覧を出します。`if` や `for` などの制御構文、ワイルドカードはありません。
+- **Notes**: 直近 6 行をメモリ上に保持します。Clear ボタンか `:clear` で消します。
+- **Games**: 一覧をクリックするか、Terminal で `play tetris` のように打ちます。P で一時停止、R でやり直し、F で全画面です。手前にないゲームは止まります。
+
+| ゲーム | `play` の名前 | キーボード | マウス |
+|---|---|---|---|
+| Tetris | `tetris` | 左右 移動、上 / Z 回転、下 加速、Space 落とす、C ホールド | 動かして列を選ぶ、左 回転、右 落とす |
+| 2048 | `2048` | 矢印 | 寄せたい向きへドラッグ |
+| Minesweeper | `mines` | 矢印 / WASD 移動、Space / Enter 開ける、X 旗、1 / 2 / 3 難しさ | 左 開ける（開いた数字の上では、旗の数が合えば周りをまとめて開ける）、右 旗。上のボタンで難しさ、顔でやり直し |
+| Pinball | `pinball` | Space をためて離すと発射、左右 フリッパー、上 揺らす | 左を長押しして発射、左右ボタン フリッパー |
+| Racing | `race` | 上 アクセル、下 ブレーキ、左右 ハンドル | 左を押して加速、右 ブレーキ、押したまま左右でハンドル |
+| Hockey | `hockey` | 矢印 | マレットが付いてくる。7 点先取 |
+
+ファイルはすべてメモリ上にあり、電源を切ると消えます。
+
+行コマンド（`make desktop` の入力欄、またはシリアル端末）では、`:N` でアプリを開き、`:x` で手前を閉じ、`@x,y` でクリック、`@x,y,x2,y2` でドラッグします。それ以外の行は手前のウィンドウへ送ります。ゲームでは 1 文字を 1 つのキーとして約 0.13 秒（大文字は 1 秒）押し、ゲームの時間はその分だけ進みます。
 
 画面は QEMU では `test/linux/build/desktop/gui.ppm`、RTL では `sim/ext_system/desktop_run/gui.ppm` に保存されます。
 ウィンドウを開かずに最初の画面を検証する場合は `make linux_hex && make -C sim/ext_system run` を使います。
@@ -169,13 +197,13 @@ FPGA での値は [Vivado のレポート](#fpgaの面積とクリティカル�
 ### 準備
 
 - slang プラグイン入りの Yosys。[OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases) に含まれます。以下は `/opt/oss-cad-suite` に展開した場合の例です。
-- 標準セルの Liberty ファイル（`.lib`）。例: [Nangate45](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/tree/master/flow/platforms/nangate45/lib) の `NangateOpenCellLibrary_typical.lib`
+- 標準セルの Liberty ファイル（`.lib`）。例: [Nangate45](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/tree/master/flow/platforms/nangate45/lib) の `NangateOpenCellLibrary_typical.lib` を `analysis_lib/` に置きます（git の管理対象外）。
 
 リポジトリのルートで、以降のコマンドと同じシェルから実行します。
 
 ```bash
 source /opt/oss-cad-suite/environment
-export LIB=/path/to/NangateOpenCellLibrary_typical.lib   # 絶対パスで指定
+export LIB="$PWD/analysis_lib/NangateOpenCellLibrary_typical.lib"
 export TOP=Multiplier      # 測定するモジュール。全体は soc_top
 export PERIOD_PS=2000      # 目標周期 [ps]
 export OUT=analysis/reports/$TOP
@@ -184,7 +212,7 @@ make asic_filelist         # file.f と src/pdtable_rom.svh を生成
 yosys -m slang -p "help read_slang" | head   # プラグインの確認
 ```
 
-最初は `Multiplier`、`Divider`、`ALU`、`FPU` など小さいモジュールで試してください。`soc_top` は時間とメモリを多く使います。
+最初は `Multiplier`、`Divider`、`ALU` など小さいモジュールで試してください。`soc_top` は時間とメモリを多く使います。
 `Top` は interface のポートを持つため、全体を測るときは `soc_top` を指定します。
 
 ### 面積
@@ -193,7 +221,9 @@ yosys -m slang -p "help read_slang" | head   # プラグインの確認
 
 ```bash
 yosys -m slang -l "$OUT/area.log" -p "
-  read_slang --top $TOP --best-effort-hierarchy --blackboxed-module ram_1r1w_bram --blackboxed-module ram_1r1w_lutram -f file.f;
+  read_liberty -lib $LIB;
+  read_slang --single-unit --allow-use-before-declare --relax-enum-conversions --top $TOP --best-effort-hierarchy -f file.f;
+  blackbox *ram_1r1w_*;
   synth -top $TOP;
   dfflibmap -liberty $LIB;
   abc -liberty $LIB;
@@ -206,8 +236,17 @@ grep -E "Chip area|is unknown" "$OUT/area.rpt"
 
 - `Chip area for module` はモジュール単位、`Chip area for top module` は下位を含む合計です。単位は Liberty に従い、Nangate45 では µm² です。
 - NAND2 換算のゲート数は、合計を `NAND2_X1` の面積（Nangate45 では 0.798 µm²）で割って求めます。
-- `ram_1r1w_bram` と `ram_1r1w_lutram` は SRAM マクロに置き換える前提でブラックボックスにしています。`is unknown` と出るセルの面積は合計に**含まれません**。SRAM の面積はメモリコンパイラの値などを別に加えてください。
+- 参考値: 2026-12-21 のソースで `soc_top` は 866,435 µm²（NAND2 換算 約 109 万ゲート、うち順序回路 35.7%）です。キャッシュなどの RAM マクロ 59 個（約 50 KiB）、配置配線、クロックツリーは含みません。内訳は CacheSubsystem 16.3%、INTPRF 13.5%、Renamer 13.2%、LSU 11.7%、MMU 9.8%、ExtLink 8.9% です。
+- 参考値: FF 間の組み合わせ遅延は `soc_top` 全体で 9.46 ns です（目標 2000 ps で合成、FPU 削除前のソース）。始点は LSU の `fenceq_rp` です。RAM のアクセス時間、FF のセットアップ時間と出力遅延、配線遅延は含みません。
+- `ram_1r1w_bram`、`ram_1r1w_lutram` は SRAM マクロに置き換える前提でブラックボックスにしています。`is unknown` と出るセルの面積は合計に**含まれません**。SRAM の面積はメモリコンパイラの値などを別に加えてください。
 - 配線、クロックツリー、配置密度の影響は含みません。
+
+`read_slang` のオプションには次の意味があります。
+
+- `--single-unit`: 全ファイルを 1 つのコンパイル単位で読みます。ないと共通ヘッダのパッケージが二重定義になります。
+- `--allow-use-before-declare`、`--relax-enum-conversions`: `soc_top` の宣言前の参照と、enum を含む構造体の `'{default: 0}` を許可します。
+- `--best-effort-hierarchy`: 可能な範囲で階層を残します。続く `blackbox` で RAM だけを中身のない部品にします。
+  `--blackboxed-module` は、幅の違う RAM が 1 つの定義を共有して信号が切り詰められ、面積と遅延が小さく出るため使いません。
 
 ### クリティカルパス
 
@@ -219,7 +258,9 @@ set_driving_cell BUF_X1
 set_load 10.0 [all_outputs]
 EOF
 yosys -m slang -l "$OUT/timing.log" -p "
-  read_slang --top $TOP --blackboxed-module ram_1r1w_bram --blackboxed-module ram_1r1w_lutram -f file.f;
+  read_liberty -lib $LIB;
+  read_slang --single-unit --allow-use-before-declare --relax-enum-conversions --top $TOP --best-effort-hierarchy -f file.f;
+  blackbox *ram_1r1w_*;
   synth -top $TOP -flatten;
   dfflibmap -liberty $LIB;
   abc -liberty $LIB -constr $OUT/abc.constr -D $PERIOD_PS;
@@ -491,10 +532,9 @@ xv6は画面に描画しないので,画面には何も出ません(黒画面)�
 
 レジスタの詳細は`UartHidDevice.sv`の先頭のコメントを見てください。ASICでは使いません(`DN_EXTDEV`は読み出しに0を返すだけ)。
 
-Linux側では,`test/linux/hibachi-hid.c`(`build.sh`がカーネルに組み込みます)がPLICの割り込み11を受けて,キーボードを`/dev/input/event0`,マウスを`/dev/input/event1`として出します。デスクトップ(`gui.c`)はこれを読み,マウスでドックやメニューをクリックでき,キーボードで次の操作ができます。シリアルからの行コマンドもこれまでどおり使えます。
+Linux側では,`test/linux/hibachi-hid.c`(`build.sh`がカーネルに組み込みます)がPLICの割り込み11を受けて,キーボードを`/dev/input/event0`,マウスを`/dev/input/event1`として出します。デスクトップ(`gui.c`)はこれを読み,ウィンドウをマウスとキーボードで操作できます。シリアルからの行コマンドもこれまでどおり使えます。
 
-- Ctrl+0〜3: 画面の切り替え(Notes以外の画面では0〜3だけでも切り替わる), Esc: 壁紙
-- Notes: 文字を打ってEnterで追加, BackSpaceで1文字消す, `:clear`で全部消す
+操作は「Linux デスクトップを開く」の表と同じです。
 
 PC側では,picocomの代わりに次の入力パッドを使います。枠をクリックしてからキーを打つとキーボード,枠の中のマウス操作はマウスとしてKV260へ送られます。右側にはUARTの出力(コンソール)が表示され,下の欄からはコンソールへ文字を送れます。
 ```
@@ -505,6 +545,12 @@ KV260用のLinuxは,タイマの周波数をCPUのクロックに合わせてビ
 $ TIMEBASE=39999599 make linux_hex
 ```
 `test/linux/build/opensbi/platform/generic/firmware/fw_payload.bin`をSDカードに`kernel.bin`として置きます。
+
+デスクトップ,ゲーム,シェルだけを変えたときは,カーネルをビルドし直さずに`kernel.bin`を作れます(clang不要。`make linux_hex`を一度実行してあること)。
+```
+$ make linux_apps TIMEBASE=39999599
+```
+できた`test/linux/build/apps/39999599/kernel.bin`をSDカードに置きます。
 
 ## kv260でのqspiへの書き込み
 上記の手順などを毎回行うのが面倒な場合,kv260上のqspiへ書き込みを行うことで回路がkv260の立ち上がり時に自動でPL側にロードされます。
