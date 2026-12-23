@@ -179,7 +179,7 @@ module CacheCB
     logic valid;
     logic [SET_IDX_WIDTH-1:0] set_idx;
     logic [WAY_IDX_WIDTH-1:0] way_idx;
-    // dirtyにするべきwriteか.つまりreq_typeがwrite_updateでなく,write_req_from_updateか.
+    // dirtyにするべきwriteか.つまりcb_opがwrite_updateでなく,write_req_from_updateか.
     logic is_dirty_write;
   } cb_vd_select_t;
   cb_vd_select_t cb_vd_update[NUM_OF_CB_INFO_WRITE_PORT];
@@ -324,9 +324,9 @@ module CacheCB
     logic valid;
 
     // マスクを行うために必要.
-    req_policy_e  req_policy;
+    cache_op_e  cache_op;
     // cb_infoのdirtyを更新するために必要
-    cb_req_type_e cb_req_type;
+    cb_op_e cb_op;
 
     logic [TAG_WIDTH-1:0] tag;
     logic [DB_IN_CL_IDX_WIDTH-1:0] db_in_cl_idx;
@@ -412,7 +412,7 @@ module CacheCB
   // tlb, cb_info, cb_data への入力.
   // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   // icache,dcacheにおけるtlb_idについて
-  // availqに入っているreqはcb_req_typeで４つに分けられるが,そのうち,READ_WRITE_BACK,WRITE_UPDATEの２つは
+  // availqに入っているreqはcb_opで４つに分けられるが,そのうち,READ_WRITE_BACK,WRITE_UPDATEの２つは
   // 必ずpaddr_valid==1であるため,tlb_idは不要.残りのREAD_REQ_FROM_UPPER,WRITE_REQ_FROM_UPPERはcache_reqのidに合わせて於けば
   // 自然と一意になる.(ただし,itlbとdtlbの間で調停は必要)
   // l2cacheではそもそも全てpaddr_valid==1であるため気にする必要は無い.
@@ -572,8 +572,8 @@ module CacheCB
         // if (CACHE_CAT == 2) begin
         //   $display("write_buf[%0d] = {", i);
         //   $display("  valid          = %0b", write_buf[i].valid);
-        //   $display("  req_policy     = %s", write_buf[i].req_policy.name());
-        //   $display("  cb_req_type    = %s", write_buf[i].cb_req_type.name());
+        //   $display("  cache_op     = %s", write_buf[i].cache_op.name());
+        //   $display("  cb_op    = %s", write_buf[i].cb_op.name());
         //   $display("  tag            = %h", write_buf[i].tag);
         //   $display("  db_in_cl_idx   = %0d", write_buf[i].db_in_cl_idx);
         //   $display("  byte_in_db_idx = %0d", write_buf[i].byte_in_db_idx);
@@ -591,7 +591,7 @@ module CacheCB
 
         // マスクの製作.
         cb_data_w_mask[write_buf[i].way_idx][i] = {DATA_BULK_SIZE{1'b0}};
-        case (write_buf[i].req_policy)
+        case (write_buf[i].cache_op)
           WRITE_BYTE: write_length = 1;
           WRITE_HALF_WORD: write_length = 2;
           WRITE_WORD: write_length = 4;
@@ -599,7 +599,7 @@ module CacheCB
           WRITE_QUAD_WORD: write_length = 16;
           default: begin
 `ifdef VERILATOR_COMPILE
-            $display("[ERROR][CacheCB.sv] write req_policy error");
+            $display("[ERROR][CacheCB.sv] write cache_op error");
 `endif
           end
         endcase
@@ -622,7 +622,7 @@ module CacheCB
             set_idx: write_buf[i].set_idx,
             way_idx: write_buf[i].way_idx,
             // [2026-12-12] 書き戻しが無いキャッシュではdirtyにしない.
-            is_dirty_write: HAS_WRITE_BACK && write_buf[i].cb_req_type == WRITE_REQ_FROM_UPPER
+            is_dirty_write: HAS_WRITE_BACK && write_buf[i].cb_op == WRITE_REQ_FROM_UPPER
         };
       end
     end
@@ -686,25 +686,25 @@ module CacheCB
     for (int unsigned i = 0; i < NUM_OF_CB_READ_REQ; i++) begin
       cb_port.res_to_wbb[i] = '{
           default: 0,
-          cb_req_type: CB_REQ_TYPE_NONE,
-          req_policy: REQ_POLICY_NONE
+          cb_op: CB_REQ_TYPE_NONE,
+          cache_op: REQ_POLICY_NONE
       };
       cb_port.res_out[i] = '{
           default: 0,
-          cb_req_type: CB_REQ_TYPE_NONE,
-          req_policy: REQ_POLICY_NONE
+          cb_op: CB_REQ_TYPE_NONE,
+          cache_op: REQ_POLICY_NONE
       };
     end
     for (int unsigned i = 0; i < NUM_OF_CB_READ_REQ + NUM_OF_CB_WRITE_REQ; i++) begin
       cb_port.res_to_tmb[i] = '{
           default: 0,
-          cb_req_type: CB_REQ_TYPE_NONE,
-          req_policy: REQ_POLICY_NONE
+          cb_op: CB_REQ_TYPE_NONE,
+          cache_op: REQ_POLICY_NONE
       };
       cb_port.res_to_mshr[i] = '{
           default: 0,
-          cb_req_type: CB_REQ_TYPE_NONE,
-          req_policy: REQ_POLICY_NONE
+          cb_op: CB_REQ_TYPE_NONE,
+          cache_op: REQ_POLICY_NONE
       };
       cb_port.mshr_new_state[i] = '{default: 0, state_per_db : STATE_PER_DW_NONE};
     end
@@ -773,11 +773,11 @@ module CacheCB
         end
       end
 
-      // req_policyに基づいて,拡張したりしてld_dataを作成する.
+      // cache_opに基づいて,拡張したりしてld_dataを作成する.
       // verilogはスライスが定数でないと駄目なので,一つひとつやってく.
       // 拡張はCache.svで,bypassdataとマージした後にやるのでここでは切り出すだけ.
       ld_data = '0;
-      case (read_req_prev[i].req_policy)
+      case (read_req_prev[i].cache_op)
         READ_BYTE: begin
           ld_data[read_req_prev[i].byte_in_db_idx*8+:8] = 8'
               ($signed(
@@ -802,7 +802,7 @@ module CacheCB
           ld_data = cb_data_r_data[way_search_result.way_idx][i];
         end
         default: begin
-          // $display("[ERROR][CacheCB.sv] req_policy error");
+          // $display("[ERROR][CacheCB.sv] cache_op error");
         end
       endcase
 
@@ -810,7 +810,7 @@ module CacheCB
       if (cache_test.active && !MemoryLayout::test_mem_hit(read_req_paddr, CACHE_CAT == 1))
         ld_data = '0;
       if (read_req_prev[i].valid) begin
-        if (read_req_prev[i].cb_req_type == READ_WRITE_BACK) begin
+        if (read_req_prev[i].cb_op == READ_WRITE_BACK) begin
           // Write-Backの為に読み込んだ場合,res_to_wbb
           // すでにpaddrが判明しているので,tlbのミスはありえない,
           // またキャッシュラインの確保もされているのでタグが必ずヒットする.
@@ -821,8 +821,8 @@ module CacheCB
               generation: read_req_prev[i].generation,
               is_page_fault: 0,
               is_access_fault: 0,
-              req_policy: read_req_prev[i].req_policy,
-              cb_req_type: read_req_prev[i].cb_req_type,
+              cache_op: read_req_prev[i].cache_op,
+              cb_op: read_req_prev[i].cb_op,
               vaddr_db_aligned: read_req_prev[i].addr_db_aligned,
               paddr_db_aligned: read_req_paddr,
               byte_in_db_idx: read_req_prev[i].byte_in_db_idx,
@@ -843,8 +843,8 @@ module CacheCB
               generation: read_req_prev[i].generation,
               is_page_fault: 0,
               is_access_fault: fetch_access_fault,
-              req_policy: read_req_prev[i].req_policy,
-              cb_req_type: read_req_prev[i].cb_req_type,
+              cache_op: read_req_prev[i].cache_op,
+              cb_op: read_req_prev[i].cb_op,
               vaddr_db_aligned: read_req_prev[i].addr_db_aligned,
               paddr_db_aligned: read_req_paddr,
               byte_in_db_idx: read_req_prev[i].byte_in_db_idx,
@@ -921,7 +921,7 @@ module CacheCB
         //   $display("[LOG] cb_updateded: paddr_db_aligned:%h", write_req_prev[i].paddr_db_aligned);
         // end
 
-        if (write_req_prev[i].cb_req_type == WRITE_UPDATE) begin
+        if (write_req_prev[i].cb_op == WRITE_UPDATE) begin
           // 下位レイヤからのUPDATE用のデータが帰ってきたので書き込む.
           // mshr_new_stateで state_per_dbを DURING_REQUESTからCB_UPDATEDに
           // if (CACHE_CAT == 3) begin
@@ -935,8 +935,8 @@ module CacheCB
           };
           write_buf[i] = '{
               valid: 1,
-              req_policy: write_req_prev[i].req_policy,
-              cb_req_type: write_req_prev[i].cb_req_type,
+              cache_op: write_req_prev[i].cache_op,
+              cb_op: write_req_prev[i].cb_op,
               tag: write_req_paddr[TAG_MSB:TAG_LSB],
               db_in_cl_idx: write_req_paddr[DB_IN_CL_IDX_MSB:DB_IN_CL_IDX_LSB],
               byte_in_db_idx: write_req_prev[i].byte_in_db_idx,
@@ -956,8 +956,8 @@ module CacheCB
           // write_buf_nextに書き込んで,次のサイクルでcb_data,cb_infoに反映させる.
           write_buf[i] = '{
               valid: 1,
-              req_policy: write_req_prev[i].req_policy,
-              cb_req_type: write_req_prev[i].cb_req_type,
+              cache_op: write_req_prev[i].cache_op,
+              cb_op: write_req_prev[i].cb_op,
               tag: write_req_paddr[TAG_MSB:TAG_LSB],
               db_in_cl_idx: write_req_paddr[DB_IN_CL_IDX_MSB:DB_IN_CL_IDX_LSB],
               byte_in_db_idx: write_req_prev[i].byte_in_db_idx,

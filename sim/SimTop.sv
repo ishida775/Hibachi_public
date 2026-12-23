@@ -37,8 +37,7 @@ module SimTop (
       .cache_test('0), .test_rdata(),
       .clock(cpu_clock), .reset(cpu_reset),
       .mm_icache_port, .mm_dcache_port, .req_to_fb, .res_from_fb, .fb_full,
-      .active_list_busy(),
-      .dbg_status(),
+      .debug_out(),
       .rx_data, .rx_valid, .rx_ready, .tx_data, .tx_valid, .tx_ready,
       .ext_dev_req, .ext_dev_res, .ext_irq({3'b0, hid_irq})
   );

@@ -13,6 +13,7 @@ package COMMON_FUNCS;
   import COMMON_PARAMS::*;
   import CACHE_PROPS::*;
 
+
   // RAS用: x1(ra)とx5(t0)がリンクレジスタ.
   function automatic logic is_link_reg(logic [4:0] r);
     return r == 5'd1 || r == 5'd5;
@@ -35,12 +36,14 @@ package COMMON_FUNCS;
   function automatic logic ras_is_ret(opcode_t opcode, logic [31:0] raw_op);
     if (opcode == JALR) begin
       return is_link_reg(raw_op[19:15]) &&
-             (!is_link_reg(raw_op[11:7]) || raw_op[11:7] != raw_op[19:15]);
+          (!is_link_reg(raw_op[11:7]) || raw_op[11:7] != raw_op[19:15]);
     end
     return 0;
   endfunction
 
+  // ----------------------------------------------------------------------------
   // 命令判別用関数.
+  // ----------------------------------------------------------------------------
   function automatic logic is_arithmetic_opcode(opcode_t opcode);
     if(opcode inside {ADD,SUB,SLL,SLT,OR,AND,XOR,SRL,SRA,SLTU,ADDW,SUBW,SLLW,SRLW,SRAW,
                       ADDI,SLTI,SLTIU,XORI,ORI,ANDI,SLLI,SRLI,SRAI,SRAIW,ADDIW,SLLIW,SRLIW,
@@ -132,7 +135,10 @@ package COMMON_FUNCS;
   endfunction
 
 
-  function automatic req_policy_e get_read_req_policy(opcode_t opcode);
+  // -------------------------------------------------------------------------
+  // cache_opに変換
+  // -------------------------------------------------------------------------
+  function automatic cache_op_e get_read_cache_op(opcode_t opcode);
     case (opcode)
       LB, LBU: begin
         return READ_BYTE;
@@ -150,7 +156,7 @@ package COMMON_FUNCS;
       end
       default: begin
 `ifdef VERILATOR_COMPILE
-        $display("[ERROR] [%s,%0d] get_read_req_policy(%s)", `__FILE__, `__LINE__, opcode.name());
+        $display("[ERROR] [%s,%0d] get_read_cache_op(%s)", `__FILE__, `__LINE__, opcode.name());
 `endif
         return REQ_POLICY_NONE;
 
@@ -160,7 +166,7 @@ package COMMON_FUNCS;
   endfunction
 
 
-  function automatic req_policy_e get_write_req_policy(opcode_t opcode);
+  function automatic cache_op_e get_write_cache_op(opcode_t opcode);
     case (opcode)
       SB: begin
         return WRITE_BYTE;
@@ -180,7 +186,7 @@ package COMMON_FUNCS;
       end
       default: begin
 `ifdef VERILATOR_COMPILE
-        $display("[ERROR] [%s,%0d] Unexpected value was passed over to get_write_req_policy()",
+        $display("[ERROR] [%s,%0d] Unexpected value was passed over to get_write_cache_op()",
                  `__FILE__, `__LINE__);
 `endif
         return REQ_POLICY_NONE;
@@ -208,8 +214,8 @@ package COMMON_FUNCS;
 
 
   // 命令がwrite命令かread命令かの判別.
-  function automatic logic is_write_policy(input req_policy_e req_policy_origin);
-    if (req_policy_origin inside {WRITE_BYTE, WRITE_HALF_WORD, WRITE_WORD, WRITE_DOUBLE_WORD, WRITE_QUAD_WORD}) begin
+  function automatic logic is_write_policy(input cache_op_e cache_op_origin);
+    if (cache_op_origin inside {WRITE_BYTE, WRITE_HALF_WORD, WRITE_WORD, WRITE_DOUBLE_WORD, WRITE_QUAD_WORD}) begin
       return 1;
     end else begin
       return 0;
@@ -217,8 +223,8 @@ package COMMON_FUNCS;
 
   endfunction
 
-  function automatic logic is_read_policy(input req_policy_e req_policy_origin);
-    if (req_policy_origin inside {READ_BYTE, READ_HALF_WORD, READ_WORD, READ_DOUBLE_WORD, READ_QUAD_WORD}) begin
+  function automatic logic is_read_policy(input cache_op_e cache_op_origin);
+    if (cache_op_origin inside {READ_BYTE, READ_HALF_WORD, READ_WORD, READ_DOUBLE_WORD, READ_QUAD_WORD}) begin
       return 1;
     end else begin
       return 0;
@@ -273,8 +279,7 @@ package COMMON_FUNCS;
 
       // div
       // [2026-12-08] 乗算も除算と同じポートの複数サイクル乗算器で行うので,DIV_OPCODEとして扱う.
-      MUL, MULH, MULHSU, MULHU, MULW,
-      DIV, DIVU, REM, REMU, DIVW, DIVUW, REMW, REMUW: begin
+      MUL, MULH, MULHSU, MULHU, MULW, DIV, DIVU, REM, REMU, DIVW, DIVUW, REMW, REMUW: begin
         get_opcode_type = DIV_OPCODE;
       end
 

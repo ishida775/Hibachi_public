@@ -43,13 +43,13 @@
 // `define DEBUG_EN
 // `endif
 
-// // // // コメントアウトするとログを取らなくなる.
-// // // コミットログ.
+// // コメントアウトするとログを取らなくなる.
+// // コミットログ.
 // `ifndef COMMITLOG_EN
 // `define COMMITLOG_EN
 // `endif
 
-// // // // // メインログ(詳細なコミットログ).
+// // メインログ(詳細なコミットログ).
 // `ifndef MAINLOG_EN
 // `define MAINLOG_EN
 // `endif
@@ -109,7 +109,7 @@
 // `define UARTLOG_EN
 // `endif
 
-// CSR RF 
+// CSR RF
 // `ifndef CSRRFLOG_EN
 // `define CSRRFLOG_EN
 // `endif
@@ -175,8 +175,9 @@ package COMMON_PARAMS;
 `else
   localparam int unsigned EXT_LINK_WIDTH = 16;
 `endif
+
   // リンクのクロック = コアのクロック / EXT_LINK_CLK_DIV. 2以上の偶数.
-  // [2026-12-15] 4->2. 応答待ちを短くするため. 実機では入出力のタイミングが厳しくなる.
+  // 150MHz程度での動作を想定
   localparam int unsigned EXT_LINK_CLK_DIV = 2;
   // 応答待ちにできる読み出しリクエストの最大数.
   localparam int unsigned EXT_LINK_MAX_OUTSTANDING = 16;  // 受け付けた読み出しの数(ラインバッファから返すものを含む)
@@ -229,8 +230,6 @@ package COMMON_PARAMS;
 
   // 論理レジスタの数.
   localparam int unsigned NUM_OF_LOGREGS = 32;
-  // 論理レジスタの数.
-  localparam int unsigned NUM_OF_LOGREGS = 32;
   // 論理レジスタ番号のビット幅.
   localparam int unsigned LOGREG_IDX_WIDTH = $clog2(NUM_OF_LOGREGS);
 
@@ -239,8 +238,8 @@ package COMMON_PARAMS;
   // ----------------------------------------
 
   // IFQのサイズ.一つのエントリでNUM_OF_FETCH個の命令を保持する.
-  // よって,IFQに保持できる命令の数 = IFQ_SIZE * NUM_OF_FETCH
-  localparam int unsigned IFQ_SIZE = 4;
+  // よって,IFQに保持できる命令の数 = IFQ_BANK_SIZE * NUM_OF_FETCH
+  localparam int unsigned IFQ_BANK_SIZE = 4;
 
   // 分岐先予測器のエントリ数。2の累乗を指定する。
   localparam int unsigned BTB_ENTRIES = 512;
@@ -346,19 +345,12 @@ package COMMON_PARAMS;
   // IQのwakeup,ALへの完了通知)を共有するか. どちらも1命令ずつ処理する低頻度のユニットなので,
   // 共有してもほとんど性能が落ちない. 同じサイクルに重なったら DIV > CSR の順に通し,
   // CSRは結果を保持して待つ(Top.svのmisc_ready_csr).
-  // [2026-12-12] DIV(乗算含む), CSR の結果で1本のフィードバック(=PRFの書き込みポート,
-  // IQのwakeup,ALへの完了通知)を共有するか. どちらも1命令ずつ処理する低頻度のユニットなので,
-  // 共有してもほとんど性能が落ちない. 同じサイクルに重なったら DIV > CSR の順に通し,
-  // CSRは結果を保持して待つ(Top.svのmisc_ready_csr).
   // NUM_OF_DIV_EXE == NUM_OF_CSR_EXE == 1 を前提にする.
   localparam bit SHARE_MISC_RESULT_PORT = 1;
   // フィードバックの並び: ALU, DIV, LD, ST, CSR.
   // SHARE_MISC_RESULT_PORT のときは ALU, DIV(=CSR), LD, ST.
-  // フィードバックの並び: ALU, DIV, LD, ST, CSR.
-  // SHARE_MISC_RESULT_PORT のときは ALU, DIV(=CSR), LD, ST.
   localparam int unsigned NUM_OF_RESULT_FEEDBACKS = SHARE_MISC_RESULT_PORT
           ? NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE
-          : NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE + NUM_OF_CSR_EXE;
           : NUM_OF_ARI_EXE + NUM_OF_DIV_EXE + NUM_OF_LD_EXE + NUM_OF_ST_EXE + NUM_OF_CSR_EXE;
   // 各実行ユニットのフィードバックの先頭番号.
   localparam int unsigned FB_DIV_BASE = NUM_OF_ARI_EXE;
@@ -366,9 +358,9 @@ package COMMON_PARAMS;
   localparam int unsigned FB_ST_BASE = FB_LD_BASE + NUM_OF_LD_EXE;
   localparam int unsigned FB_CSR_BASE = SHARE_MISC_RESULT_PORT ? FB_DIV_BASE : FB_ST_BASE + NUM_OF_ST_EXE;
 
-  // --------------------------------------------------------------=
+  // --------------------------------------------------------------
   // LSU
-  // --------------------------------------------------------------=
+  // --------------------------------------------------------------
   // 性能調整用パラメータ.
   // 各バンクごとのldq,stqのサイズ.LDQが収容できる命令の数はLDQ_BANK_SIZE * NUM_OF_FETCHになる.
   // STQが収容できる命令の数はSTQ_BANK_SIZE * NUM_OF_ST_FETCHになる.

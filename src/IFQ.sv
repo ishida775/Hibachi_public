@@ -67,8 +67,8 @@ module IFQ
   // localparam int unsigned INSTR_SIZE = 4;
   // localparam int unsigned NUM_OF_INSTR_IN_DW = DW_SIZE / INSTR_SIZE;
 
-  // COMMON_PARAMS.svhでIFQ_SIZEが定義されている。
-  localparam int unsigned IFQ_IDX_WIDTH = $clog2(IFQ_SIZE);
+  // COMMON_PARAMS.svhでIFQ_BANK_SIZEが定義されている。
+  localparam int unsigned IFQ_IDX_WIDTH = $clog2(IFQ_BANK_SIZE);
 
 
   // -----------------------------------------------------------------------------------------------------------------------
@@ -92,7 +92,7 @@ module IFQ
     logic [NUM_OF_FETCH-1:0][VADDR_WIDTH-1:0] btb_addr;
     ghist_t ghist;  // [2026-12-07] 予測に使った履歴.
   } ifq_meta_t;
-  ifq_meta_t ifq_meta[IFQ_SIZE];
+  ifq_meta_t ifq_meta[IFQ_BANK_SIZE];
 
   // 新しいifqのエントリ
   ifq_meta_t new_ifq_meta;
@@ -109,7 +109,7 @@ module IFQ
     logic is_access_fault;
     logic [NUM_OF_FETCH-1:0][31:0] data;
   } ifq_cache_result_t;
-  ifq_cache_result_t ifq_cache_result[IFQ_SIZE];
+  ifq_cache_result_t ifq_cache_result[IFQ_BANK_SIZE];
 
   logic new_ifq_cache_result_valid[NUM_OF_RES_FROM_ICACHE];
   logic [IFQ_IDX_WIDTH-1:0] new_ifq_cache_result_idx[NUM_OF_RES_FROM_ICACHE];
@@ -223,7 +223,7 @@ module IFQ
         // end
 
         // すでにicache_result[cache_port]に対応するデータがifqに入っている場合
-        for (int unsigned i = 0; i < IFQ_SIZE; i++) begin
+        for (int unsigned i = 0; i < IFQ_BANK_SIZE; i++) begin
           if (i < noei_ifq) begin
             ifq_idx = ifq_rp + IFQ_IDX_WIDTH'(i);
             if (ifq_meta[ifq_idx].fetch_id == icache_result[cache_port].id && generation == icache_result[cache_port].generation) begin
@@ -311,7 +311,7 @@ module IFQ
   // バックエンドのstallがフロントエンドまで組合せで伝わっていた.
   // IFQはフロントエンドとデコーダの間のキューなので,stall_inはORしない(下流が止まってもIFQに溜められる).
   always_comb begin
-    stall_out = IFQ_SIZE - 32'(noei_ifq) < 2;
+    stall_out = IFQ_BANK_SIZE - 32'(noei_ifq) < 2;
   end
 
 
@@ -379,7 +379,7 @@ module IFQ
     $fdisplay(fp, "===== dump_ifq_meta =====");
     $fdisplay(fp, "ifq_rp=%0d ifq_wp=%0d noei_ifq=%0d", ifq_rp, ifq_wp, noei_ifq);
 
-    for (int unsigned i = 0; i < IFQ_SIZE; i++) begin
+    for (int unsigned i = 0; i < IFQ_BANK_SIZE; i++) begin
       $display(
 
           "ifq_meta[%0d] { first_instr_vaddr:0x%0h, instr_valid:0b%b, fetch_id:%0d, pred_taken:0b%b, btb_hit:0b%b }",

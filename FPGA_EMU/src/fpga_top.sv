@@ -19,7 +19,7 @@ module fpga_top (
     // [2026-12-20] Hibachiが送信した文字 (PSのローダへ渡して PS UART にも出す).
     output logic [7:0] dbg_tx_data,
     output logic dbg_tx_en,
-    // [2026-12-20] CPUの状態 (CoreSystem の dbg_status).
+    // [2026-12-20] CPUの状態 (CoreSystem の debug_out.status).
     output logic [735:0] dbg_status,
 
     // axi_icache_port
@@ -220,6 +220,10 @@ module fpga_top (
   device_req_t ext_dev_req;
   device_res_t ext_dev_res;
   logic hid_irq;
+  debug_t core_debug;
+  assign led1 = core_debug.active_list_busy;
+  assign dbg_status[639:0] = core_debug.status;
+
   CoreSystem system_i (
       .cache_test('0), .test_rdata(),
       .clock(cpu_clock),
@@ -229,8 +233,7 @@ module fpga_top (
       .req_to_fb,
       .res_from_fb,
       .fb_full,
-      .active_list_busy(led1),
-      .dbg_status(dbg_status[639:0]),
+      .debug_out(core_debug),
       .rx_data,
       .rx_valid,
       .rx_ready,

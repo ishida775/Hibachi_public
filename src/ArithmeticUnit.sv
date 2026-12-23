@@ -18,6 +18,7 @@ module ArithmeticUnit
     input  vuop_back_t   op_in_div [NUM_OF_DIV_ISSUE],
     output vuop_result_t op_out_div[NUM_OF_DIV_ISSUE],
 
+    output feedback_rd_t mul_early_wakeup[NUM_OF_DIV_ISSUE],
     output stall_out_div,
 
     input logic flush_in,
@@ -87,6 +88,7 @@ module ArithmeticUnit
           .br_update(br_update),
           .op_in(op_in_multiplier),
           .op_out(op_out_multiplier),
+          .early_wakeup(mul_early_wakeup[dalu_idx]),
           .stall_out(stall_multiplier)
       );
 

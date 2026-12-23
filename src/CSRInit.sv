@@ -18,9 +18,11 @@ module CSRInit
 
 
   always_comb begin
-    // [2026-12-12] I(基本整数命令),S(スーパーバイザモード),U(ユーザモード)も立てる. OpenSBIはmisaのSを見てS-modeの有無を判断する.
-    automatic misa_t misa_init = '{MXL: 2'b10, I: 1'b1, S: 1'b1, U: 1'b1, A: 1'b1, M: 1'b1,
-                                   default: 0};
+    // [2026-12-12] I(基本整数命令),S(スーパーバイザモード),U(ユーザモード)も立てる.
+    //  OpenSBIはmisaのSを見てS-modeの有無を判断する.
+    automatic
+    misa_t
+    misa_init = '{MXL: 2'b10, I: 1'b1, S: 1'b1, U: 1'b1, A: 1'b1, M: 1'b1, default: 0};
     automatic mstatus_t mstatus_init = '{UXL: 2'b10, SXL: 2'b10, default: 0};
 
     // counter

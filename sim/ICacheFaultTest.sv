@@ -52,7 +52,7 @@ module ICacheFaultTest;
   task automatic fetch(input logic [31:0] addr, input bit fault, input bit translated = 0, input bit pf = 0);
     while (stall) @(negedge clock);
     stimulus = '{default:'0, valid:1, id:3, generation:1, paddr_valid:!translated,
-               req_policy:READ_DOUBLE_WORD, cb_req_type:READ_REQ_FROM_UPPER,
+               cache_op:READ_DOUBLE_WORD, cb_op:READ_REQ_FROM_UPPER,
                vaddr_db_aligned:VADDR_WIDTH'(addr), paddr_db_aligned:addr};
     @(negedge clock);
     stimulus = '0;
@@ -75,7 +75,7 @@ module ICacheFaultTest;
         pick = dut.dcache.pick_block(mask);
         wb = dut.dcache.writeback_read(pick, 32'h8000_0000);
         if (pick !== {1'b1, $clog2(N)'(i)} || !wb.valid ||
-            wb.id != req_id_t'(i / BLOCKS) || wb.cb_req_type != READ_WRITE_BACK ||
+            wb.id != req_id_t'(i / BLOCKS) || wb.cb_op != READ_WRITE_BACK ||
             wb.addr_db_aligned != CACHE_ADDR_WIDTH'(32'h8000_0000) + CACHE_ADDR_WIDTH'(int'(i % BLOCKS)) * 8)
           $fatal(1, "writeback selection mismatch mask=%h index=%d", mask, i);
         mask[i] = 0;

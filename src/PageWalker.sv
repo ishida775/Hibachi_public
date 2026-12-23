@@ -164,8 +164,8 @@ module PageWalker
     // 出力.
     req_to_dcache_next = '{
         default: 0,
-        req_policy: REQ_POLICY_NONE,
-        cb_req_type: CB_REQ_TYPE_NONE
+        cache_op: REQ_POLICY_NONE,
+        cb_op: CB_REQ_TYPE_NONE
     };
     res_to_tlb = '{default: 0, pma_type: PMA_NONE};
 
@@ -204,8 +204,8 @@ module PageWalker
               id_sub: 1,  // mmuからのリクエストはid_subが1.
               generation:
               0,  // dcacheに出したリクエストを破棄することは無いので使用しない.
-              req_policy: READ_DOUBLE_WORD,
-              cb_req_type: READ_REQ_FROM_UPPER,
+              cache_op: READ_DOUBLE_WORD,
+              cb_op: READ_REQ_FROM_UPPER,
               paddr_valid: 1,
               addr_db_aligned: level2_pte_paddr_next,
               byte_in_db_idx: 0,
@@ -299,8 +299,8 @@ module PageWalker
               id: PW_IDX,
               id_sub: 1,  // mmuからのリクエストはid_subが1.
               generation: 0,
-              req_policy: READ_DOUBLE_WORD,
-              cb_req_type: READ_REQ_FROM_UPPER,
+              cache_op: READ_DOUBLE_WORD,
+              cb_op: READ_REQ_FROM_UPPER,
               paddr_valid: 1,
               addr_db_aligned: level1_pte_paddr,
               byte_in_db_idx: 0,
@@ -392,8 +392,8 @@ module PageWalker
               id: PW_IDX,
               id_sub: 1,  // mmuからのリクエストはid_subが1.
               generation: 0,
-              req_policy: READ_DOUBLE_WORD,
-              cb_req_type: READ_REQ_FROM_UPPER,
+              cache_op: READ_DOUBLE_WORD,
+              cb_op: READ_REQ_FROM_UPPER,
               paddr_valid: 1,
               addr_db_aligned: level0_pte_paddr,
               byte_in_db_idx: 0,
@@ -504,7 +504,7 @@ module PageWalker
 
       // 
       tlb_req_info <= '{default: 0};
-      req_to_dcache <= '{default: 0, req_policy: REQ_POLICY_NONE, cb_req_type: CB_REQ_TYPE_NONE};
+      req_to_dcache <= '{default: 0, cache_op: REQ_POLICY_NONE, cb_op: CB_REQ_TYPE_NONE};
 
       // pte paddr
       level2_pte_paddr <= 0;

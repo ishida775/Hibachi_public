@@ -10,7 +10,7 @@
 //   bの符号ビット(bit64)の重みは-2^64なので,上位を求めるときだけ最後にaを引いて補正する.
 //   積は2^128を法として正しければよい(上位64bit,下位64bitのみ使う)ので,この補正で十分.
 //
-// レイテンシ: 受け取り(1) + 繰り返し(MUL/MULH系は4, MULWは2) + 出力(1).
+// レイテンシ: 受け取り(1) + 繰り返し(MULは1〜4, MULH系は4, MULWは1〜2) + 出力(1).
 
 `include "HART_DEFS.svh"
 `include "COMMON_PARAMS.svh"
@@ -28,6 +28,7 @@ module Multiplier
     input br_update_t br_update,
     input vuop_back_t op_in,
     output vuop_result_t op_out,
+    output feedback_rd_t early_wakeup,
 
     // 次のサイクルで命令を受け取れないときに1.
     output logic stall_out
@@ -169,7 +170,8 @@ module Multiplier
             MULH, MULHSU: a_next = $signed({op_in.rs1_val[XLEN-1], op_in.rs1_val});
             default:      a_next = $signed({1'b0, op_in.rs1_val});  // MUL, MULHU, MULW(下位のみ使う)
           endcase
-          b_rest_next = op_in.rs2_val;
+          // MULWでは上位32bitを終了判定にも使わない.
+          b_rest_next = op_in.opcode == MULW ? XLEN'(op_in.rs2_val[31:0]) : op_in.rs2_val;
           b_negative_next = (op_in.opcode == MULH) && op_in.rs2_val[XLEN-1];
           acc_hi_next = '0;
           lo_next = '0;
@@ -182,18 +184,29 @@ module Multiplier
         acc_hi_next = sum >>> CHUNK_LEN;
         lo_next = {sum[CHUNK_LEN-1:0], lo[XLEN-1:CHUNK_LEN]};
         b_rest_next = b_rest >> CHUNK_LEN;
-        step_next = step + STEP_WIDTH'(1);
-        if (step == last_step) begin
+        // 残りの部分積がゼロなら,最終stepを保持してDONEで桁を揃える.
+        if (step == last_step ||
+            ((op_info.opcode inside {MUL, MULW}) && b_rest[XLEN-1:CHUNK_LEN] == '0)) begin
           mul_state_next = MUL_DONE;
+        end else begin
+          step_next = step + STEP_WIDTH'(1);
         end
       end
 
       MUL_DONE: begin
         op_out.valid = 1;
         case (op_info.opcode)
-          MUL: op_out.rd_val = lo;
-          // MULWは2回の繰り返しで止めるので,積の下位32bitはloの上位32bitにある.
-          MULW: op_out.rd_val = XLEN'($signed(lo[XLEN-1:XLEN-32]));
+          MUL, MULW: begin
+            // {acc_hi,lo}の境界を処理済みの16bit桁数だけ移動する.
+            unique case (step)
+              0: op_out.rd_val = {acc_hi[47:0], lo[63:48]};
+              1: op_out.rd_val = {acc_hi[31:0], lo[63:32]};
+              2: op_out.rd_val = {acc_hi[15:0], lo[63:16]};
+              3: op_out.rd_val = lo;
+            endcase
+            if (op_info.opcode == MULW)
+              op_out.rd_val = XLEN'($signed(op_out.rd_val[31:0]));
+          end
           default: op_out.rd_val = hi;  // MULH, MULHSU, MULHU
         endcase
         mul_state_next = MUL_IDLE;
@@ -217,6 +230,10 @@ module Multiplier
       mul_state_next = MUL_IDLE;
       op_out.valid = 0;
     end
+
+    // kill/flushを反映した後で,結果出力の1サイクル前に通知する.
+    early_wakeup = '{valid: !reset && mul_state_next == MUL_DONE &&
+                            op_info.rd_exist && op_info.rd != 0, rd: op_info.rd};
   end
 
   // 次のサイクルで命令を受け取れないときにstallする.

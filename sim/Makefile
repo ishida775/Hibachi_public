@@ -75,3 +75,16 @@ usb_hid:
 	verilator --binary --timing -j 4 -I../src -DFPGA_COMPILE --top-module UsbHidTest \
 		--Mdir obj_dir_usb_hid ../FPGA_EMU/src/UartHidDevice.sv UsbHidTest.sv
 	./obj_dir_usb_hid/VUsbHidTest
+
+.PHONY: test-issue-mul
+test-issue-mul:
+	@set -e; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
+	verilator --binary --timing -j 4 -I$(RTL_DIR) -DVERILATOR_COMPILE -DASIC_COMPILE \
+	  --top-module MultiplierTest --Mdir "$$work/mul" $(RTL_DIR)/Multiplier.sv MultiplierTest.sv; \
+	"$$work/mul/VMultiplierTest"; \
+	for oldest in 0 1; do \
+	  verilator --binary --timing -j 4 -I$(RTL_DIR) -DVERILATOR_COMPILE -DFPGA_COMPILE \
+	    --top-module IssueWakeupTest "-GOLDEST=1'b$$oldest" --Mdir "$$work/iq$$oldest" \
+	    $(RTL_DIR)/IntIssueQueue.sv IssueWakeupTest.sv; \
+	  "$$work/iq$$oldest/VIssueWakeupTest"; \
+	done

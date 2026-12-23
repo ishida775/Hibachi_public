@@ -19,8 +19,8 @@ module CacheSubsystem
   import CACHE_PROPS::*;
   import MemoryLayout::*;
 #(
-    parameter type icache_req_t = cache_req128_t,
-    parameter type icache_res_t = cache_res128_t
+    parameter type icache_req_t = CACHE_PROPS::icache_req_t,
+    parameter type icache_res_t = CACHE_PROPS::icache_res_t
 ) (
     input logic clock,
     input logic reset,
@@ -139,14 +139,14 @@ module CacheSubsystem
 
     for (int unsigned i = 0; i < NUM_OF_ICACHE_REQ_OUT; i++) begin
       if (req_from_icache[i].valid) begin
-        if (is_read_policy(req_from_icache[i].req_policy)) begin
+        if (is_read_policy(req_from_icache[i].cache_op)) begin
           // read req
           mm_icache_port.req[i] = '{
               valid: 1,
               id: req_from_icache[i].id,
               id_sub: 0,
               paddr_mig_aligned: req_from_icache[i].addr_db_aligned,
-              is_write: is_write_policy(req_from_icache[i].req_policy),
+              is_write: is_write_policy(req_from_icache[i].cache_op),
               data: req_from_icache[i].data
           };
         end else begin
@@ -165,14 +165,14 @@ module CacheSubsystem
 
     for (int unsigned i = 0; i < NUM_OF_DCACHE_REQ_OUT; i++) begin
       if (req_from_dcache[i].valid) begin
-        if (is_read_policy(req_from_dcache[i].req_policy)) begin
+        if (is_read_policy(req_from_dcache[i].cache_op)) begin
           // read req
           mm_dcache_port.req[i] = '{
               valid: 1,
               id: req_from_dcache[i].id,
               id_sub: 0,
               paddr_mig_aligned: req_from_dcache[i].addr_db_aligned,
-              is_write: is_write_policy(req_from_dcache[i].req_policy),
+              is_write: is_write_policy(req_from_dcache[i].cache_op),
               data: req_from_dcache[i].data
           };
         end else begin
@@ -198,19 +198,11 @@ module CacheSubsystem
 
   always_comb begin
     for (int unsigned i = 0; i < NUM_OF_ICACHE_RES_IN; i++) begin
-      res_to_icache[i] = '{
-          default: 0,
-          req_policy: REQ_POLICY_NONE,
-          cb_req_type: CB_REQ_TYPE_NONE
-      };
+      res_to_icache[i] = '{default: 0, cache_op: REQ_POLICY_NONE, cb_op: CB_REQ_TYPE_NONE};
     end
 
     for (int unsigned i = 0; i < NUM_OF_DCACHE_REQ_OUT; i++) begin
-      res_to_dcache[i] = '{
-          default: 0,
-          req_policy: REQ_POLICY_NONE,
-          cb_req_type: CB_REQ_TYPE_NONE
-      };
+      res_to_dcache[i] = '{default: 0, cache_op: REQ_POLICY_NONE, cb_op: CB_REQ_TYPE_NONE};
     end
 
 
@@ -221,8 +213,8 @@ module CacheSubsystem
             id: mm_icache_port.res[i].id,
             id_sub: 0,
             generation: 0,
-            req_policy: WRITE_QUAD_WORD,
-            cb_req_type: WRITE_UPDATE,
+            cache_op: WRITE_QUAD_WORD,
+            cb_op: WRITE_UPDATE,
             vaddr_db_aligned: 0,
             paddr_db_aligned: mm_icache_port.res[i].paddr_mig_aligned,
             byte_in_db_idx: 0,
@@ -240,8 +232,8 @@ module CacheSubsystem
             id: mm_dcache_port.res[i].id,
             id_sub: 0,
             generation: 0,
-            req_policy: WRITE_DOUBLE_WORD,
-            cb_req_type: WRITE_UPDATE,
+            cache_op: WRITE_DOUBLE_WORD,
+            cb_op: WRITE_UPDATE,
             vaddr_db_aligned: 0,
             paddr_db_aligned: mm_dcache_port.res[i].paddr_mig_aligned,
             byte_in_db_idx: 0,
@@ -269,16 +261,25 @@ module CacheSubsystem
           id: req_to_icache[i].id,
           id_sub: req_to_icache[i].id_sub,
           generation: req_to_icache[i].generation,
-          req_policy: READ_QUAD_WORD,
-          cb_req_type: req_to_icache[i].cb_req_type,
+          cache_op: READ_QUAD_WORD,
+          cb_op: req_to_icache[i].cb_op,
           paddr_valid: req_to_icache[i].paddr_valid,
           // [2026-12-12] vaddrとpaddrは1つのフィールド. paddr_validに応じてどちらかを入れる.
-          addr_db_aligned: req_to_icache[i].paddr_valid
-              ? CACHE_ADDR_WIDTH'({req_to_icache[i].paddr_db_aligned[PADDR_WIDTH-1:4], 4'b0})
-              : CACHE_ADDR_WIDTH'({req_to_icache[i].vaddr_db_aligned[VADDR_WIDTH-1:4], 4'b0}),
+          addr_db_aligned:
+          req_to_icache[i].paddr_valid
+          ?
+          CACHE_ADDR_WIDTH'({req_to_icache[i].paddr_db_aligned[PADDR_WIDTH-1:4], 4'b0})
+          :
+          CACHE_ADDR_WIDTH
+          '(
+          {req_to_icache[i].vaddr_db_aligned[VADDR_WIDTH-1:4], 4'b0}
+          ),
           // 応答まで元のフェッチ位置を保持する。
-          byte_in_db_idx: ICACHE_FETCH_BITS == 64
-              ? {req_to_icache[i].vaddr_db_aligned[3], 3'b0} : 4'b0,
+          byte_in_db_idx:
+          ICACHE_FETCH_BITS
+          == 64 ?
+          {req_to_icache[i].vaddr_db_aligned[3], 3'b0}
+          : 4'b0,
           satp: req_to_icache[i].satp,
           data: 128'b0
       };
@@ -294,15 +295,28 @@ module CacheSubsystem
           generation: icache_core_res[i].generation,
           is_page_fault: icache_core_res[i].is_page_fault,
           is_access_fault: icache_core_res[i].is_access_fault,
-          req_policy: ICACHE_FETCH_BITS == 64 ? READ_DOUBLE_WORD : READ_QUAD_WORD,
-          cb_req_type: icache_core_res[i].cb_req_type,
-          vaddr_db_aligned: icache_core_res[i].vaddr_db_aligned
-              + VADDR_WIDTH'(icache_core_res[i].byte_in_db_idx),
-          paddr_db_aligned: icache_core_res[i].paddr_db_aligned
-              + PADDR_WIDTH'(icache_core_res[i].byte_in_db_idx),
+          cache_op: ICACHE_FETCH_BITS == 64 ? READ_DOUBLE_WORD : READ_QUAD_WORD,
+          cb_op: icache_core_res[i].cb_op,
+          vaddr_db_aligned:
+          icache_core_res[i].vaddr_db_aligned
+          +
+          VADDR_WIDTH
+          '(
+          icache_core_res[i].byte_in_db_idx
+          ),
+          paddr_db_aligned:
+          icache_core_res[i].paddr_db_aligned
+          +
+          PADDR_WIDTH
+          '(
+          icache_core_res[i].byte_in_db_idx
+          ),
           byte_in_db_idx: '0,
-          data: ICACHE_FETCH_BITS'(icache_core_res[i].data
-              >> (8 * icache_core_res[i].byte_in_db_idx))
+          data:
+          ICACHE_FETCH_BITS
+          '(
+          icache_core_res[i].data >> (8 * icache_core_res[i].byte_in_db_idx)
+          )
       };
     end
   end
@@ -329,7 +343,8 @@ module CacheSubsystem
       // [2026-12-12] icacheは上位から書き込まれないので書き戻しの回路(wbb, dirty)を持たない.
       .HAS_WRITE_BACK(0)
   ) icache (
-      .cache_test, .test_rdata(test_rdata[0]),
+      .cache_test,
+      .test_rdata(test_rdata[0]),
       .clock(clock),
       .reset(reset),
       .req_in(icache_core_req),
@@ -391,7 +406,8 @@ module CacheSubsystem
       // [2026-12-12] dcacheはLSUでアドレス変換してからpaddrで来るので,キューにsatpを持たない.
       .IS_PIPT(1)
   ) dcache (
-      .cache_test, .test_rdata(test_rdata[1]),
+      .cache_test,
+      .test_rdata(test_rdata[1]),
       .clock(clock),
       .reset(reset),
       .req_in(req_to_dcache),

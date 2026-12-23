@@ -12,7 +12,7 @@ module Icache_req_arbiter
   import CSR_PROPS::*;
   import MemoryLayout::*;
 #(
-    parameter type cache_req_t = cache_req64_t
+    parameter type cache_req_t = icache_req_t
 ) (
     input logic clock,
     input logic reset,
@@ -150,16 +150,14 @@ module Icache_req_arbiter
     // そのため,dwアラインメントされている場合は出すリクエストの数は2つ.
     // dwアラインメントされていない場合は3つ.
     for (int unsigned i = 0; i < NUM_OF_REQ_TO_ICACHE; i++) begin
-      req_to_icache[i] = '{
-          default: 0,
-          req_policy: REQ_POLICY_NONE,
-          cb_req_type: CB_REQ_TYPE_NONE
-      };
+      req_to_icache[i] = '{default: 0, cache_op: REQ_POLICY_NONE, cb_op: CB_REQ_TYPE_NONE};
     end
     req_to_bootloader = '{default: 0};
 
     // bootloaderのコードかの判定
-    if (!test_active && priv_rval == M_MODE && get_device_name(to_paddr(64'(pc_in[0].vaddr))) == DN_BOOTLOADER) begin
+    if (!test_active && priv_rval == M_MODE && get_device_name(
+            to_paddr(64'(pc_in[0].vaddr))
+        ) == DN_BOOTLOADER) begin
       is_bootloader = 1;
     end else begin
       is_bootloader = 0;
@@ -199,8 +197,8 @@ module Icache_req_arbiter
               ].fetch_id,  // 先頭のエントリはvalidかinvalidかに関わらずvaddrとfetch_idを持っているのでそれを用いる.
               id_sub: 0,
               generation: generation,
-              req_policy: NUM_OF_FETCH == 2 ? READ_DOUBLE_WORD : READ_QUAD_WORD,
-              cb_req_type: READ_REQ_FROM_UPPER,
+              cache_op: NUM_OF_FETCH == 2 ? READ_DOUBLE_WORD : READ_QUAD_WORD,
+              cb_op: READ_REQ_FROM_UPPER,
               vaddr_db_aligned:
               pc_in[
               0
@@ -208,8 +206,9 @@ module Icache_req_arbiter
               paddr_valid: paddr_valid,  // m_modeならアドレス変換を行わない.
               // m_modeなら元からpaddrが有効
               paddr_db_aligned:
-              to_paddr(
-              64'(pc_in[0].vaddr)
+              to_paddr
+              (
+                64'(pc_in[0].vaddr)
               ),
               byte_in_db_idx: 0,
               satp: to_req_satp(satp),

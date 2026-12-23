@@ -956,17 +956,17 @@ module Cache
 `ifdef VERILATOR_COMPILE
   function automatic void dump_cache_req(input cache_req_t req);
     $display(
-        "========== CACHE_REQ DUMP ==========\nvalid=%0b\nid=%0d id_sub=%0d generation=%0d\nreq_policy=%s cb_req_type=%s\nvaddr_db_aligned=0x%0h\npaddr_valid=%0b paddr_db_aligned=0x%0h\nbyte_in_db_idx=%0d\nsatp=0x%0h\ndata=0x%0h",
-        req.valid, req.id, req.id_sub, req.generation, req.req_policy.name(),
-        req.cb_req_type.name(), req.addr_db_aligned, req.paddr_valid, req.addr_db_aligned,
+        "========== CACHE_REQ DUMP ==========\nvalid=%0b\nid=%0d id_sub=%0d generation=%0d\ncache_op=%s cb_op=%s\nvaddr_db_aligned=0x%0h\npaddr_valid=%0b paddr_db_aligned=0x%0h\nbyte_in_db_idx=%0d\nsatp=0x%0h\ndata=0x%0h",
+        req.valid, req.id, req.id_sub, req.generation, req.cache_op.name(),
+        req.cb_op.name(), req.addr_db_aligned, req.paddr_valid, req.addr_db_aligned,
         req.byte_in_db_idx, req.satp, req.data);
   endfunction
 
   function automatic void dump_cache_res(input cache_res_t res);
     $display(
-        "========== CACHE_RES DUMP ==========\nvalid=%0b\nid=%0d id_sub=%0d generation=%0d\nis_page_fault=%0b is_access_fault=%0b\nreq_policy=%s cb_req_type=%s\nvaddr_db_aligned=0x%0h\npaddr_db_aligned=0x%0h\nbyte_in_db_idx=%0d\ndata=0x%0h",
+        "========== CACHE_RES DUMP ==========\nvalid=%0b\nid=%0d id_sub=%0d generation=%0d\nis_page_fault=%0b is_access_fault=%0b\ncache_op=%s cb_op=%s\nvaddr_db_aligned=0x%0h\npaddr_db_aligned=0x%0h\nbyte_in_db_idx=%0d\ndata=0x%0h",
         res.valid, res.id, res.id_sub, res.generation, res.is_page_fault, res.is_access_fault,
-        res.req_policy.name(), res.cb_req_type.name(), res.vaddr_db_aligned, res.paddr_db_aligned,
+        res.cache_op.name(), res.cb_op.name(), res.vaddr_db_aligned, res.paddr_db_aligned,
         res.byte_in_db_idx, res.data);
   endfunction
 `endif  // VERILATOR_COMPILE
@@ -1102,8 +1102,8 @@ module Cache
             id: tmb_req_r_data_strc[tmb_bank_idx].id,
             id_sub: tmb_req_r_data_strc[tmb_bank_idx].id_sub,
             generation: tmb_req_r_data_strc[tmb_bank_idx].generation,
-            req_policy: tmb_req_r_data_strc[tmb_bank_idx].req_policy,
-            cb_req_type: tmb_req_r_data_strc[tmb_bank_idx].cb_req_type,
+            cache_op: tmb_req_r_data_strc[tmb_bank_idx].cache_op,
+            cb_op: tmb_req_r_data_strc[tmb_bank_idx].cb_op,
             paddr_valid: 1,
             addr_db_aligned: tmb_paddr_r_data[tmb_bank_idx],
             byte_in_db_idx: tmb_req_r_data_strc[tmb_bank_idx].byte_in_db_idx,
@@ -1185,7 +1185,7 @@ module Cache
       if (reqq_heads_valid[i]) begin
         reqq_heads[i] = unified_reqq_r_data_strc[i];
       end else begin
-        reqq_heads[i] = '{default: 0, req_policy: REQ_POLICY_NONE, cb_req_type: CB_REQ_TYPE_NONE};
+        reqq_heads[i] = '{default: 0, cache_op: REQ_POLICY_NONE, cb_op: CB_REQ_TYPE_NONE};
       end
     end
   end
@@ -1250,7 +1250,7 @@ module Cache
       if (aq_heads_valid[i]) begin
         aq_heads[i] = aq_r_data_strc[aq_heads_bank_idx[i]];
       end else begin
-        aq_heads[i] = '{default: 0, req_policy: REQ_POLICY_NONE, cb_req_type: CB_REQ_TYPE_NONE};
+        aq_heads[i] = '{default: 0, cache_op: REQ_POLICY_NONE, cb_op: CB_REQ_TYPE_NONE};
       end
     end
   end
@@ -1475,8 +1475,8 @@ module Cache
     r = '0;
     r.valid = pick.valid;
     r.id = req_id_t'(pick.mshr_idx);
-    r.req_policy = DATA_BULK_SIZE == 8 ? READ_DOUBLE_WORD : READ_QUAD_WORD;
-    r.cb_req_type = READ_WRITE_BACK;
+    r.cache_op = DATA_BULK_SIZE == 8 ? READ_DOUBLE_WORD : READ_QUAD_WORD;
+    r.cb_op = READ_WRITE_BACK;
     r.paddr_valid = 1;
     r.addr_db_aligned = CACHE_ADDR_WIDTH'(base) + CACHE_ADDR_WIDTH'(pick.db_in_cl_idx) * DATA_BULK_SIZE;
     return r;
@@ -1574,8 +1574,8 @@ module Cache
               ),  // write_updateでtagを更新するため,isから出るwrite_updateはway_idxを予めもたせる必要があるので,idに埋め込む.
               id_sub: 0,
               generation: 0,
-              req_policy: DATA_BULK_SIZE == 8 ? READ_DOUBLE_WORD : READ_QUAD_WORD,
-              cb_req_type: READ_REQ_FROM_UPPER,
+              cache_op: DATA_BULK_SIZE == 8 ? READ_DOUBLE_WORD : READ_QUAD_WORD,
+              cb_op: READ_REQ_FROM_UPPER,
               paddr_valid: 1,
               addr_db_aligned:
               mshr_info[mshr_idx].paddr_cl_aligned
@@ -1635,8 +1635,8 @@ module Cache
               id: wbb_r_data_strc[wbb_bank_idx].id,
               id_sub: wbb_r_data_strc[wbb_bank_idx].id_sub,
               generation: wbb_r_data_strc[wbb_bank_idx].generation,
-              req_policy: DATA_BULK_SIZE == 8 ? WRITE_DOUBLE_WORD : WRITE_QUAD_WORD,
-              cb_req_type: WRITE_REQ_FROM_UPPER,
+              cache_op: DATA_BULK_SIZE == 8 ? WRITE_DOUBLE_WORD : WRITE_QUAD_WORD,
+              cb_op: WRITE_REQ_FROM_UPPER,
               paddr_valid: 1,
               addr_db_aligned: wbb_r_data_strc[wbb_bank_idx].paddr_db_aligned,
               byte_in_db_idx: 0,
@@ -1716,7 +1716,7 @@ module Cache
 
         // write命令かを記録する.
         tmb_is_write_next[tmb_bank_idx][tmb_inbank_idx] =
-            is_write_policy(cb_port.res_to_tmb[i].req_policy);
+            is_write_policy(cb_port.res_to_tmb[i].cache_op);
       end
     end
   end
@@ -2329,16 +2329,16 @@ module Cache
     for (int unsigned i = 0; i < NUM_OF_CB_READ_REQ; i++) begin
       read_req_normal[i] = '{
           valid: 0,
-          req_policy: REQ_POLICY_NONE,
-          cb_req_type: CB_REQ_TYPE_NONE,
+          cache_op: REQ_POLICY_NONE,
+          cb_op: CB_REQ_TYPE_NONE,
           default: 0
       };
     end
     for (int unsigned i = 0; i < NUM_OF_CB_WRITE_REQ; i++) begin
       cb_port.write_req[i] = '{
           valid: 0,
-          req_policy: REQ_POLICY_NONE,
-          cb_req_type: CB_REQ_TYPE_NONE,
+          cache_op: REQ_POLICY_NONE,
+          cb_op: CB_REQ_TYPE_NONE,
           default: 0
       };
     end
@@ -2518,7 +2518,7 @@ module Cache
             // end
             if (reqq_heads[i].valid) begin
               if (is_read_policy(
-                      reqq_heads[i].req_policy
+                      reqq_heads[i].cache_op
                   ) && read_req_to_cb_counter < NUM_OF_CB_READ_REQ) begin
                 // read_req
                 read_req_normal[read_req_to_cb_counter] = '{
@@ -2526,8 +2526,8 @@ module Cache
                     id: reqq_heads[i].id,
                     id_sub: reqq_heads[i].id_sub,
                     generation: reqq_heads[i].generation,
-                    req_policy: reqq_heads[i].req_policy,
-                    cb_req_type: READ_REQ_FROM_UPPER,
+                    cache_op: reqq_heads[i].cache_op,
+                    cb_op: READ_REQ_FROM_UPPER,
                     paddr_valid: 1,
                     addr_db_aligned: reqq_heads[i].addr_db_aligned,
                     byte_in_db_idx: reqq_heads[i].byte_in_db_idx,
@@ -2537,7 +2537,7 @@ module Cache
                 num_of_used_reqq[reqq_heads_mshr_idx[i]] = num_of_used_reqq[reqq_heads_mshr_idx[i]] + 1;
                 read_req_to_cb_counter++;
               end else if (is_write_policy(
-                      reqq_heads[i].req_policy
+                      reqq_heads[i].cache_op
                   ) && write_req_to_cb_counter < NUM_OF_CB_WRITE_REQ) begin
                 // write_req
                 cb_port.write_req[write_req_to_cb_counter] = '{
@@ -2545,8 +2545,8 @@ module Cache
                     id: reqq_heads[i].id,
                     id_sub: reqq_heads[i].id_sub,
                     generation: reqq_heads[i].generation,
-                    req_policy: reqq_heads[i].req_policy,
-                    cb_req_type: WRITE_REQ_FROM_UPPER,
+                    cache_op: reqq_heads[i].cache_op,
+                    cb_op: WRITE_REQ_FROM_UPPER,
                     paddr_valid: 1,
                     addr_db_aligned: reqq_heads[i].addr_db_aligned,
                     byte_in_db_idx: reqq_heads[i].byte_in_db_idx,
@@ -2570,7 +2570,7 @@ module Cache
 
 
             if (tmb_paddr_valid_fifo_heads[i].valid && is_read_policy(
-                    tmb_paddr_valid_fifo_heads[i].req_policy
+                    tmb_paddr_valid_fifo_heads[i].cache_op
                 ) && read_req_to_cb_counter < NUM_OF_CB_READ_REQ) begin
 
 
@@ -2597,7 +2597,7 @@ module Cache
               num_of_used_tmb_paddr_valid_fifo++;
               read_req_to_cb_counter++;
             end else if (tmb_paddr_valid_fifo_heads[i].valid && is_write_policy(
-                    tmb_paddr_valid_fifo_heads[i].req_policy
+                    tmb_paddr_valid_fifo_heads[i].cache_op
                 ) && write_req_to_cb_counter < NUM_OF_CB_WRITE_REQ) begin
 
               // tmb_bank_idxとtmb_inbank_idxの作成.
@@ -2639,8 +2639,8 @@ module Cache
                   id: is_heads[i].id,
                   id_sub: 0,
                   generation: is_heads[i].generation,
-                  req_policy: DATA_BULK_SIZE == 8 ? WRITE_DOUBLE_WORD : WRITE_QUAD_WORD,
-                  cb_req_type: WRITE_UPDATE,
+                  cache_op: DATA_BULK_SIZE == 8 ? WRITE_DOUBLE_WORD : WRITE_QUAD_WORD,
+                  cb_op: WRITE_UPDATE,
                   paddr_valid: 1,
                   addr_db_aligned: is_heads[i].paddr_db_aligned,
                   byte_in_db_idx: 0,
@@ -2687,7 +2687,7 @@ module Cache
 
             // cb_port.reqへの入力.
             if ((noei_aq - num_of_used_aq != 0) && is_read_policy(
-                    aq_heads[i].req_policy
+                    aq_heads[i].cache_op
                 ) && read_req_to_cb_counter < NUM_OF_CB_READ_REQ) begin
               // read_reqをcb_port.req_inへ入力.
               read_req_normal[read_req_to_cb_counter] = aq_heads[i];
@@ -2714,7 +2714,7 @@ module Cache
               num_of_used_aq++;
               read_req_to_cb_counter++;
             end else if ((noei_aq - num_of_used_aq != 0) && is_write_policy(
-                    aq_heads[i].req_policy
+                    aq_heads[i].cache_op
                 ) && write_req_to_cb_counter < NUM_OF_CB_WRITE_REQ) begin
               // write_reqをcb_port.req_inへ入力
               cb_port.write_req[write_req_to_cb_counter] = aq_heads[i];
@@ -2781,7 +2781,7 @@ module Cache
 
             // cb_port.reqへの入力.
             if (req_in[i].valid && is_read_policy(
-                    req_in[i].req_policy
+                    req_in[i].cache_op
                 ) && read_req_to_cb_counter < NUM_OF_CB_READ_REQ) begin
               // read_reqをcb_port.req_inへ入力.
               read_req_normal[read_req_to_cb_counter] = req_in[i];
@@ -2809,7 +2809,7 @@ module Cache
               num_of_used_req_in++;
               read_req_to_cb_counter++;
             end else if (req_in[i].valid && is_write_policy(
-                    req_in[i].req_policy
+                    req_in[i].cache_op
                 ) && write_req_to_cb_counter < NUM_OF_CB_WRITE_REQ) begin
               // write_reqをcb_port.req_inへ入力
               cb_port.write_req[write_req_to_cb_counter] = req_in[i];
@@ -2928,8 +2928,8 @@ module Cache
             generation: tmb_fault_fifo_heads[tmb_fault_res_out_counter].generation,
             is_page_fault: tmb_is_pf[tmb_bank_idx][tmb_inbank_idx],
             is_access_fault: tmb_is_af[tmb_bank_idx][tmb_inbank_idx],
-            req_policy: tmb_fault_fifo_heads[tmb_fault_res_out_counter].req_policy,
-            cb_req_type: tmb_fault_fifo_heads[tmb_fault_res_out_counter].cb_req_type,
+            cache_op: tmb_fault_fifo_heads[tmb_fault_res_out_counter].cache_op,
+            cb_op: tmb_fault_fifo_heads[tmb_fault_res_out_counter].cb_op,
             vaddr_db_aligned: tmb_fault_fifo_heads[tmb_fault_res_out_counter].addr_db_aligned,
             paddr_db_aligned: tmb_fault_fifo_heads_paddr[tmb_fault_res_out_counter],
             byte_in_db_idx: tmb_fault_fifo_heads[tmb_fault_res_out_counter].byte_in_db_idx,
@@ -3857,8 +3857,8 @@ module Cache
       $display("  id               = %0d", reqq_heads[i].id);
       $display("  id_sub           = %0d", reqq_heads[i].id_sub);
       $display("  generation       = %0d", reqq_heads[i].generation);
-      $display("  req_policy       = %s", reqq_heads[i].req_policy.name());
-      $display("  cb_req_type      = %s", reqq_heads[i].cb_req_type.name());
+      $display("  cache_op       = %s", reqq_heads[i].cache_op.name());
+      $display("  cb_op      = %s", reqq_heads[i].cb_op.name());
       $display("  vaddr_db_aligned = 0x%0h", reqq_heads[i].addr_db_aligned);
       $display("  paddr_valid      = %0d", reqq_heads[i].paddr_valid);
       $display("  paddr_db_aligned = 0x%0h", reqq_heads[i].addr_db_aligned);
@@ -3951,8 +3951,8 @@ module Cache
       //   if (req_in[i].valid) begin
       //     $fdisplay(
       //         fp_req_in,
-      //         "i=%0d id=%0d req_policy:%s,req_type:%s vaddr=%h paddr_valid=%0b paddr=%h data=%h",
-      //         i, req_in[i].id, req_in[i].req_policy.name(), req_in[i].cb_req_type.name(),
+      //         "i=%0d id=%0d cache_op:%s,cb_op:%s vaddr=%h paddr_valid=%0b paddr=%h data=%h",
+      //         i, req_in[i].id, req_in[i].cache_op.name(), req_in[i].cb_op.name(),
       //         req_in[i].vaddr_db_aligned, req_in[i].paddr_valid, req_in[i].paddr_db_aligned,
       //         req_in[i].data);
       //     $fflush(fp_req_in);
@@ -3964,9 +3964,9 @@ module Cache
       //   if (res_out[i].valid) begin
       //     $fdisplay(
       //         fp_res_out,
-      //         "i=%0d id=%0d pf=%0b af=%0b req_policy=%s cb_req_type=%s vaddr=%016h paddr=%016h byte_in_db_idx=%0d data=%016h pf=%b af=%b",
+      //         "i=%0d id=%0d pf=%0b af=%0b cache_op=%s cb_op=%s vaddr=%016h paddr=%016h byte_in_db_idx=%0d data=%016h pf=%b af=%b",
       //         i, res_out[i].id, res_out[i].is_page_fault, res_out[i].is_access_fault,
-      //         res_out[i].req_policy.name(), res_out[i].cb_req_type.name(),
+      //         res_out[i].cache_op.name(), res_out[i].cb_op.name(),
       //         res_out[i].vaddr_db_aligned, res_out[i].paddr_db_aligned, res_out[i].byte_in_db_idx,
       //         res_out[i].data, res_out[i].is_page_fault, res_out[i].is_access_fault);
       //     $fflush(fp_res_out);
@@ -3978,8 +3978,8 @@ module Cache
       //   if (req_out[i].valid) begin
       //     $fdisplay(
       //         fp_req_out,
-      //         "i=%0d id=%0d req_policy:%s,req_type:%s vaddr=%h paddr_valid=%0b paddr=%h data=%h",
-      //         i, req_out[i].id, req_out[i].req_policy.name(), req_out[i].cb_req_type.name(),
+      //         "i=%0d id=%0d cache_op:%s,cb_op:%s vaddr=%h paddr_valid=%0b paddr=%h data=%h",
+      //         i, req_out[i].id, req_out[i].cache_op.name(), req_out[i].cb_op.name(),
       //         req_out[i].vaddr_db_aligned, req_out[i].paddr_valid, req_out[i].paddr_db_aligned,
       //         req_out[i].data);
       //     $fflush(fp_req_out);
@@ -3991,9 +3991,9 @@ module Cache
       //   if (res_in[i].valid) begin
       //     $fdisplay(
       //         fp_res_in,
-      //         "i=%0d id=%0d pf=%0b af=%0b req_policy=%s cb_req_type=%s vaddr=%016h paddr=%016h byte_in_db_idx=%0d data=%016h",
+      //         "i=%0d id=%0d pf=%0b af=%0b cache_op=%s cb_op=%s vaddr=%016h paddr=%016h byte_in_db_idx=%0d data=%016h",
       //         i, res_in[i].id, res_in[i].is_page_fault, res_in[i].is_access_fault,
-      //         res_in[i].req_policy.name(), res_in[i].cb_req_type.name(), res_in[i].vaddr_db_aligned,
+      //         res_in[i].cache_op.name(), res_in[i].cb_op.name(), res_in[i].vaddr_db_aligned,
       //         res_in[i].paddr_db_aligned, res_in[i].byte_in_db_idx, res_in[i].data);
       //     $fflush(fp_res_in);
       //   end
@@ -4003,8 +4003,8 @@ module Cache
       // for (int unsigned i = 0; i < NUM_OF_REQ_IN; i++) begin
       //   if (req_in[i].valid && req_in[i].vaddr_db_aligned == 39'h00800006d0) begin
       //     $display(
-      //         "req_in i=%0d id=%0d req_policy:%s,req_type:%s vaddr=%h paddr_valid=%0b paddr=%h data=%h",
-      //         i, req_in[i].id, req_in[i].req_policy.name(), req_in[i].cb_req_type.name(),
+      //         "req_in i=%0d id=%0d cache_op:%s,cb_op:%s vaddr=%h paddr_valid=%0b paddr=%h data=%h",
+      //         i, req_in[i].id, req_in[i].cache_op.name(), req_in[i].cb_op.name(),
       //         req_in[i].vaddr_db_aligned, req_in[i].paddr_valid, req_in[i].paddr_db_aligned,
       //         req_in[i].data);
       //     $fflush(fp_req_in);
@@ -4015,9 +4015,9 @@ module Cache
       // for (int unsigned i = 0; i < NUM_OF_RES_OUT; i++) begin
       //   if (res_out[i].valid && res_out[i].vaddr_db_aligned == 39'h0080001620 && CACHE_CAT == 1) begin
       //     $display(
-      //         "res_out i=%0d id=%0d pf=%0b af=%0b req_policy=%s cb_req_type=%s vaddr=%016h paddr=%016h byte_in_db_idx=%0d data=%016h pf=%b af=%b",
+      //         "res_out i=%0d id=%0d pf=%0b af=%0b cache_op=%s cb_op=%s vaddr=%016h paddr=%016h byte_in_db_idx=%0d data=%016h pf=%b af=%b",
       //         i, res_out[i].id, res_out[i].is_page_fault, res_out[i].is_access_fault,
-      //         res_out[i].req_policy.name(), res_out[i].cb_req_type.name(),
+      //         res_out[i].cache_op.name(), res_out[i].cb_op.name(),
       //         res_out[i].vaddr_db_aligned, res_out[i].paddr_db_aligned, res_out[i].byte_in_db_idx,
       //         res_out[i].data, res_out[i].is_page_fault, res_out[i].is_access_fault);
       //     $fflush(fp_res_out);
@@ -4028,8 +4028,8 @@ module Cache
       // for (int unsigned i = 0; i < NUM_OF_REQ_OUT; i++) begin
       //   if (req_out[i].valid && req_out[i].vaddr_db_aligned == 39'h00800006d0) begin
       //     $display(
-      //         "req_out i=%0d id=%0d req_policy:%s,req_type:%s vaddr=%h paddr_valid=%0b paddr=%h data=%h",
-      //         i, req_out[i].id, req_out[i].req_policy.name(), req_out[i].cb_req_type.name(),
+      //         "req_out i=%0d id=%0d cache_op:%s,cb_op:%s vaddr=%h paddr_valid=%0b paddr=%h data=%h",
+      //         i, req_out[i].id, req_out[i].cache_op.name(), req_out[i].cb_op.name(),
       //         req_out[i].vaddr_db_aligned, req_out[i].paddr_valid, req_out[i].paddr_db_aligned,
       //         req_out[i].data);
       //     $fflush(fp_req_out);
@@ -4041,9 +4041,9 @@ module Cache
       //   if (res_in[i].valid && res_in[i].vaddr_db_aligned == 39'h00800006d0) begin
       //     $display(
 
-      //         "res_in i=%0d id=%0d pf=%0b af=%0b req_policy=%s cb_req_type=%s vaddr=%016h paddr=%016h byte_in_db_idx=%0d data=%016h",
+      //         "res_in i=%0d id=%0d pf=%0b af=%0b cache_op=%s cb_op=%s vaddr=%016h paddr=%016h byte_in_db_idx=%0d data=%016h",
       //         i, res_in[i].id, res_in[i].is_page_fault, res_in[i].is_access_fault,
-      //         res_in[i].req_policy.name(), res_in[i].cb_req_type.name(), res_in[i].vaddr_db_aligned,
+      //         res_in[i].cache_op.name(), res_in[i].cb_op.name(), res_in[i].vaddr_db_aligned,
       //         res_in[i].paddr_db_aligned, res_in[i].byte_in_db_idx, res_in[i].data);
       //     $fflush(fp_res_in);
       //   end
@@ -4178,10 +4178,10 @@ module Cache
   //           data_print[231:224] <= hex_nibble_to_ascii({3'b000, req_in[i].paddr_valid});
 
   //           data_print[223:216] <= "Q";
-  //           data_print[215:208] <= hex_nibble_to_ascii(4'(req_in[i].req_policy));
+  //           data_print[215:208] <= hex_nibble_to_ascii(4'(req_in[i].cache_op));
 
   //           data_print[207:200] <= "C";
-  //           data_print[199:192] <= hex_nibble_to_ascii({1'b0, req_in[i].cb_req_type});
+  //           data_print[199:192] <= hex_nibble_to_ascii({1'b0, req_in[i].cb_op});
 
   //           data_print[191:184] <= "I";
   //           data_print[183:176] <= hex_nibble_to_ascii(req_in[i].id[3:0]);
@@ -4302,9 +4302,9 @@ module Cache
     begin
       $fdisplay(
           fp,
-          "%s[%0d]: valid=%0b id=%0d id_sub=%0d gen=%0d req_policy=%s cb_req_type=%s vaddr_dw=0x%0h paddr_valid=%0b paddr_dw=0x%0h byte_idx=%0d satp=0x%0h data=0x%016h",
-          label, idx, r.valid, r.id, r.id_sub, r.generation, r.req_policy.name(),
-          r.cb_req_type.name(), r.addr_db_aligned, r.paddr_valid, r.addr_db_aligned,
+          "%s[%0d]: valid=%0b id=%0d id_sub=%0d gen=%0d cache_op=%s cb_op=%s vaddr_dw=0x%0h paddr_valid=%0b paddr_dw=0x%0h byte_idx=%0d satp=0x%0h data=0x%016h",
+          label, idx, r.valid, r.id, r.id_sub, r.generation, r.cache_op.name(),
+          r.cb_op.name(), r.addr_db_aligned, r.paddr_valid, r.addr_db_aligned,
           r.byte_in_db_idx, r.satp, r.data);
     end
   endtask
@@ -4314,9 +4314,9 @@ module Cache
     begin
       $fdisplay(
           fp,
-          "%s[%0d]: valid=%0b id=%0d id_sub=%0d gen=%0d pf=%0b af=%0b req_policy=%s cb_req_type=%s vaddr_dw=0x%0h paddr_dw=0x%0h byte_idx=%0d data=0x%016h",
+          "%s[%0d]: valid=%0b id=%0d id_sub=%0d gen=%0d pf=%0b af=%0b cache_op=%s cb_op=%s vaddr_dw=0x%0h paddr_dw=0x%0h byte_idx=%0d data=0x%016h",
           label, idx, r.valid, r.id, r.id_sub, r.generation, r.is_page_fault, r.is_access_fault,
-          r.req_policy.name(), r.cb_req_type.name(), r.vaddr_db_aligned, r.paddr_db_aligned,
+          r.cache_op.name(), r.cb_op.name(), r.vaddr_db_aligned, r.paddr_db_aligned,
           r.byte_in_db_idx, r.data);
     end
   endtask
@@ -4517,8 +4517,8 @@ module Cache
 
       //   $fdisplay(
       //       fp,
-      //       "write_buf[%0d]: valid=%0b req_policy=%s cb_req_type=%s tag=0x%0h dw_idx=%0d byte_idx=%0d set=%0d way=%0d data=0x%016h",
-      //       i, write_buf[i].valid, write_buf[i].req_policy.name(), write_buf[i].cb_req_type.name(),
+      //       "write_buf[%0d]: valid=%0b cache_op=%s cb_op=%s tag=0x%0h dw_idx=%0d byte_idx=%0d set=%0d way=%0d data=0x%016h",
+      //       i, write_buf[i].valid, write_buf[i].cache_op.name(), write_buf[i].cb_op.name(),
       //       write_buf[i].tag, write_buf[i].db_in_cl_idx, write_buf[i].byte_in_db_idx,
       //       write_buf[i].set_idx, write_buf[i].way_idx, write_buf[i].data);
       // end

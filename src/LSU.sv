@@ -2841,22 +2841,22 @@ module LSU
         // ld命令を実際にキャッシュに出す.
         begin
           automatic int unsigned mask_counter = 0;
-          automatic req_policy_e req_policy_tmp = REQ_POLICY_NONE;
+          automatic cache_op_e cache_op_tmp = REQ_POLICY_NONE;
           for (int unsigned j = 0; j < 8; j++) begin
             if (ld_mask_cur[j]) begin
               mask_counter++;
             end
           end
           case (mask_counter)
-            1: req_policy_tmp = READ_BYTE;
-            2: req_policy_tmp = READ_HALF_WORD;
-            4: req_policy_tmp = READ_WORD;
-            8: req_policy_tmp = READ_DOUBLE_WORD;
+            1: cache_op_tmp = READ_BYTE;
+            2: cache_op_tmp = READ_HALF_WORD;
+            4: cache_op_tmp = READ_WORD;
+            8: cache_op_tmp = READ_DOUBLE_WORD;
             default: begin
               // TODO: 本当はmisalignmentなので,そのエラーをつけてそっちに送る必要がある.
               // ただ,xv6で正しいプログラムならミスアラインメントが出てこないのでとりあえずこれで実行する.
-              req_policy_tmp = READ_BYTE;
-              // $display("[ERROR][LSU.sv] req_policy error in ld. mask_coutner:%d, ldq_mask:%b",
+              cache_op_tmp = READ_BYTE;
+              // $display("[ERROR][LSU.sv] cache_op error in ld. mask_coutner:%d, ldq_mask:%b",
               //          mask_counter, ld_mask_cur);
             end
           endcase
@@ -2871,8 +2871,8 @@ module LSU
                 id: 32'({ldq_idx, ldq_bank_idx}),
                 id_sub: 0,
                 generation: gen_tag(generation, ldq_epoch[ldq_bank_idx][ldq_idx]),
-                req_policy: req_policy_tmp,
-                cb_req_type: READ_REQ_FROM_UPPER,
+                cache_op: cache_op_tmp,
+                cb_op: READ_REQ_FROM_UPPER,
                 paddr_valid: 1,
                 addr_db_aligned: to_dw_aligned_paddr(ld_paddr),
                 byte_in_db_idx: ld_paddr[2:0],
@@ -3977,8 +3977,8 @@ module LSU
       automatic logic [STQ_INBANK_IDX_WIDTH-1:0] stq_idx = st_ent_to_dcache_prev[i].stq_idx;
       automatic logic [63:0] rs2_val = stq_rs2_r_data[i];
 
-      // req_policyをmaskから作成.
-      automatic req_policy_e req_policy_st = REQ_POLICY_NONE;
+      // cache_opをmaskから作成.
+      automatic cache_op_e cache_op_st = REQ_POLICY_NONE;
       automatic int unsigned mask_counter = 0;
       for (int unsigned byte_idx = 0; byte_idx < 8; byte_idx++) begin
         if (stq_mask[stq_bank_idx][stq_idx][byte_idx]) begin
@@ -3988,14 +3988,14 @@ module LSU
 
 
       case (mask_counter)
-        1: req_policy_st = WRITE_BYTE;
-        2: req_policy_st = WRITE_HALF_WORD;
-        4: req_policy_st = WRITE_WORD;
-        8: req_policy_st = WRITE_DOUBLE_WORD;
+        1: cache_op_st = WRITE_BYTE;
+        2: cache_op_st = WRITE_HALF_WORD;
+        4: cache_op_st = WRITE_WORD;
+        8: cache_op_st = WRITE_DOUBLE_WORD;
         default: begin
           // TODO: ldと同様に,本当はmisalignmentなので,そのエラーをつけてそっちに送る必要がある.
           // ただ,xv6で正しいプログラムならミスアラインメントが出てこないのでとりあえずこれで実行する.
-          req_policy_st = WRITE_BYTE;
+          cache_op_st = WRITE_BYTE;
           // $display("[ERROR][LSU.sv] st mask counter error in st. mask_counter:%d stq_mask:%b",
           //          mask_counter, stq_mask[stq_bank_idx][stq_idx]);
         end
@@ -4013,8 +4013,8 @@ module LSU
                 id: 0,  // 使用しない為.
                 id_sub: 0,
                 generation: 0,  //st命令は返答が無いのでgenerationは不要.
-                req_policy: req_policy_st,
-                cb_req_type: WRITE_REQ_FROM_UPPER,
+                cache_op: cache_op_st,
+                cb_op: WRITE_REQ_FROM_UPPER,
                 paddr_valid: 1,
                 addr_db_aligned: to_dw_aligned_paddr(stq_paddr[stq_bank_idx][stq_idx]),
                 byte_in_db_idx: stq_paddr[stq_bank_idx][stq_idx][BYTE_IN_DW_MSB:BYTE_IN_DW_LSB],
@@ -5008,7 +5008,7 @@ module LSU
   //             realtime_lsu_fp,
   //             "req_to_dcache_ld[%0d]: valid=%0d id=%0d gen=0x%08h type=%0d paddr_valid=%0d paddr_dw=0x%010h byte_idx=%0d data=0x%016h",
   //             i, req_to_dcache_ld[i].valid, req_to_dcache_ld[i].id, req_to_dcache_ld[i].generation,
-  //             req_to_dcache_ld[i].cb_req_type, req_to_dcache_ld[i].paddr_valid,
+  //             req_to_dcache_ld[i].cb_op, req_to_dcache_ld[i].paddr_valid,
   //             req_to_dcache_ld[i].paddr_db_aligned, req_to_dcache_ld[i].byte_in_db_idx,
   //             req_to_dcache_ld[i].data);
   //       end
@@ -5018,7 +5018,7 @@ module LSU
   //             realtime_lsu_fp,
   //             "req_to_dcache_st[%0d]: valid=%0d id=%0d gen=0x%08h type=%0d paddr_valid=%0d paddr_dw=0x%010h byte_idx=%0d data=0x%016h",
   //             i, req_to_dcache_st[i].valid, req_to_dcache_st[i].id, req_to_dcache_st[i].generation,
-  //             req_to_dcache_st[i].cb_req_type, req_to_dcache_st[i].paddr_valid,
+  //             req_to_dcache_st[i].cb_op, req_to_dcache_st[i].paddr_valid,
   //             req_to_dcache_st[i].paddr_db_aligned, req_to_dcache_st[i].byte_in_db_idx,
   //             req_to_dcache_st[i].data);
   //       end
@@ -5028,7 +5028,7 @@ module LSU
   //             realtime_lsu_fp,
   //             "req_to_dcache_next[%0d]: valid=%0d id=%0d gen=0x%08h type=%0d paddr_valid=%0d paddr_dw=0x%010h byte_idx=%0d data=0x%016h",
   //             i, req_to_dcache_next[i].valid, req_to_dcache_next[i].id,
-  //             req_to_dcache_next[i].generation, req_to_dcache_next[i].cb_req_type,
+  //             req_to_dcache_next[i].generation, req_to_dcache_next[i].cb_op,
   //             req_to_dcache_next[i].paddr_valid, req_to_dcache_next[i].paddr_db_aligned,
   //             req_to_dcache_next[i].byte_in_db_idx, req_to_dcache_next[i].data);
 
@@ -5036,7 +5036,7 @@ module LSU
   //             realtime_lsu_fp,
   //             "req_to_dcache_reg[%0d]:  valid=%0d id=%0d gen=0x%08h type=%0d paddr_valid=%0d paddr_dw=0x%010h byte_idx=%0d data=0x%016h",
   //             i, req_to_dcache[i].valid, req_to_dcache[i].id, req_to_dcache[i].generation,
-  //             req_to_dcache[i].cb_req_type, req_to_dcache[i].paddr_valid,
+  //             req_to_dcache[i].cb_op, req_to_dcache[i].paddr_valid,
   //             req_to_dcache[i].paddr_db_aligned, req_to_dcache[i].byte_in_db_idx,
   //             req_to_dcache[i].data);
   //       end

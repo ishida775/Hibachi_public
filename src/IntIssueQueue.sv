@@ -30,6 +30,8 @@ module IntIssueQueue
     input feedback_rd_t feedback[NUM_OF_RESULT_FEEDBACKS],
     // [2026-12-07] LSUからのldの早期wakeup(dcache応答のサイクル).
     input feedback_rd_t ld_early_wakeup[NUM_OF_LD_EXE],
+    // 乗算器の最終反復で通知する.
+    input feedback_rd_t mul_early_wakeup[NUM_OF_DIV_ISSUE],
 
     // rawハザード発見時にlusから来るフィードバック.
     // ld wait tableの更新用.
@@ -151,7 +153,6 @@ module IntIssueQueue
           .w_en(iiq_data_w_en[iiq_data_bank_idx]),
           .w_ram_idx(iiq_data_w_idx[iiq_data_bank_idx]),
           .w_mask('1),
-          .w_mask('1),
           .w_data(iiq_data_w_data_bit[iiq_data_bank_idx])
       );
     end
@@ -204,6 +205,16 @@ module IntIssueQueue
   // 逆に0なら既に準備ができているので,rsとして使用できる.
   logic bt[NUM_OF_PHYREGS];
   logic bt_next[NUM_OF_PHYREGS];
+  // 現在stall中の実行器は優先度を下げる。他に候補がなければ解除に備えて選ぶ.
+  function automatic logic unit_busy(input iiq_meta_t ent);
+    case (ent.op_type)
+      DIV_OPCODE: return stall_in_from_div;
+      LD_OPCODE, STAMO_OPCODE: return stall_in_from_ldst;
+      CSR_OPCODE: return stall_in_from_csr;
+      default: return 0;
+    endcase
+  endfunction
+
   // bt_nextに,このサイクルで発行したALU命令のrdの早期wakeupを反映したもの.
   // ALUはレイテンシ1固定でstallしないため,発行した時点で結果が出るサイクルが確定する.
   // 後続命令は次のサイクルに発行でき,不足する値はINTPRFのバイパスで受け取る.
@@ -381,6 +392,10 @@ module IntIssueQueue
       end
     end
 
+    // MULもldと同様,次サイクルに結果が届く.
+    foreach (mul_early_wakeup[i]) begin
+      if (mul_early_wakeup[i].valid) bt_next[mul_early_wakeup[i].rd] = 0;
+    end
     // ALUの早期wakeupは下の発行処理で追加する.
     bt_wake = bt_next;
 
@@ -493,6 +508,7 @@ module IntIssueQueue
         for (int b = 0; b < NUM_OF_BANK; b++) begin
           typedef struct packed {
             logic blocked;
+            logic busy;
             logic [AL_IDX_WIDTH-1:0] distance;
             logic [IIQ_IDX_WIDTH-1:0] idx;
           } candidate_t;
@@ -505,7 +521,7 @@ module IntIssueQueue
                 (!ent.rs2_exist || !bt_wake[ent.rs2]) &&
                 (ent.op_type != CSR_OPCODE || at_head) &&
                 (ent.op_type != LD_OPCODE || !lwt[ent.lwt_idx] || at_head);
-            tree[IIQ_SIZE+i] = '{blocked: !ready, distance: ent.al_idx - al_rp, idx: IIQ_IDX_WIDTH'(i)};
+            tree[IIQ_SIZE+i] = '{blocked: !ready, busy: unit_busy(ent), distance: ent.al_idx - al_rp, idx: IIQ_IDX_WIDTH'(i)};
           end
           // 比較段数をlog2(IIQ_SIZE)に抑える。
           for (int i = IIQ_SIZE - 1; i > 0; i--) begin
@@ -524,6 +540,7 @@ module IntIssueQueue
         iiq_issue_rp_next = iiq_issue_rp;
 
         for (int unsigned bank_idx = 0; bank_idx < NUM_OF_BANK; bank_idx++) begin
+          automatic logic [IIQ_IDX_WIDTH-1:0] fallback = 0;
           // 今は各バンクIIQ_SIZE個,つまりバンク全体を探索してるが,重かったらここ変更しても良い.
           for (int unsigned i = 0; i < IIQ_SIZE; i++) begin
             iiq_issue_rp_next[bank_idx] = iiq_issue_rp_next[bank_idx] + IIQ_IDX_WIDTH'(1);
@@ -535,10 +552,13 @@ module IntIssueQueue
             // 発行可能であれば,そこでrpの更新を終了する.
             if(iiq_ent.valid && (!iiq_ent.rs1_exist || !bt_wake[iiq_ent.rs1]) && (!iiq_ent.rs2_exist || !bt_wake[iiq_ent.rs2])
               && csr_issue_avail && ld_issue_avail)begin
+              if (!iiq_issue_valid_next[bank_idx] || !unit_busy(iiq_ent))
+                fallback = iiq_issue_rp_next[bank_idx];
               iiq_issue_valid_next[bank_idx] = 1;
-              break;
+              if (!unit_busy(iiq_ent)) break;
             end
           end
+          if (iiq_issue_valid_next[bank_idx]) iiq_issue_rp_next[bank_idx] = fallback;
         end
       end
 

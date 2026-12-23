@@ -1,7 +1,11 @@
 `timescale 1ns / 1ps
 // Branch Target Buffer
 // 39bitの[10:2]をインデックスとして,[20:11]をタグとして用いる.(下2桁はalignされる)
-// あくまで予想なので絶対に当たる必要は無いので,タグを短くして節約する.
+// 38      20      11 10                  2  1  0
+// -----------------------------------------------
+// |      |   tag    |     index            |    |
+// -----------------------------------------------
+// あくまで予想であるため,外れてもよい。そのためタグを短くして節約する.
 // とりあえずダイレクトマップで行く.後でセットアソシエイティブに変えるかも.
 //
 `include "HART_DEFS.svh"
@@ -13,8 +17,6 @@ module BTB
 (
     input clock,
     input reset,
-
-    // input logic [VADDR_WIDTH-1:0] pc_in_cur,
 
     input program_counter_t pc_in_cur[NUM_OF_FETCH],
 
@@ -64,7 +66,7 @@ module BTB
   // --------------------------------------------------
   // パラメータ
   // --------------------------------------------------
-  localparam int unsigned NUM_OF_BTB_ENTRIES = COMMON_PARAMS::BTB_ENTRIES;
+  localparam int unsigned NUM_OF_BTB_ENTRIES = BTB_ENTRIES;
   localparam int unsigned TAG_WIDTH = 10;
 
   // BTB
@@ -129,6 +131,7 @@ module BTB
   btb_t btb_r_data[NUM_OF_BTB_READ_PORT];
   btb_t btb_w_data[NUM_OF_BTB_WRITE_PORT];
 
+  // 構造体とビット列の変換
   always_comb begin
     for (int unsigned port_idx = 0; port_idx < NUM_OF_BTB_READ_PORT; port_idx++) begin
       btb_r_data[port_idx] = btb_t'(btb_r_bit_data[port_idx]);
@@ -171,7 +174,7 @@ module BTB
     end
   end
 
-  // 読み出した内容を出力用に加工.
+  // 読み出した内容のタグを照会して出力.
   always_comb begin
     hit = '{default: 0};
     addr_out = '{default: 0};

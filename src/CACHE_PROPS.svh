@@ -48,7 +48,7 @@ package CACHE_PROPS;
     WRITE_DOUBLE_WORD,
     WRITE_QUAD_WORD,
     REQ_POLICY_NONE
-  } req_policy_e;
+  } cache_op_e;
 
 
 
@@ -61,7 +61,7 @@ package CACHE_PROPS;
     WRITE_UPDATE = 3'b010,         // リクエストに対する下位レイヤからの返答で新しい情報にcbをアップデートする
     WRITE_REQ_FROM_UPPER = 3'b011,  // 上位レイヤからの書き込みリクエスト
     CB_REQ_TYPE_NONE = 3'b100
-  } cb_req_type_e;
+  } cb_op_e;
 
 
   // // ---------------------------------------------------------------------
@@ -86,8 +86,8 @@ package CACHE_PROPS;
   //   // flush前のread_reqに対するresを受け取らないようにgenerationで管理する.
   //   int unsigned generation;
 
-  //   req_policy_e  req_policy;
-  //   cb_req_type_e cb_req_type;
+  //   cache_op_e  cache_op;
+  //   cb_op_e cb_op;
 
   //   logic [VADDR_WIDTH-1:0] vaddr_db_aligned;
   //   // piptならpaddr_valid==1でpaddrを渡す(この時vaddrは使用しない).viptならpaddr_valid==0
@@ -112,8 +112,8 @@ package CACHE_PROPS;
   //   // access faultを起こすようなリクエストだった場合
   //   logic is_access_fault;
 
-  //   req_policy_e  req_policy;
-  //   cb_req_type_e cb_req_type;
+  //   cache_op_e  cache_op;
+  //   cb_op_e cb_op;
 
   //   logic [VADDR_WIDTH-1:0] vaddr_db_aligned;
   //   logic [PADDR_WIDTH-1:0] paddr_db_aligned;
@@ -138,8 +138,8 @@ package CACHE_PROPS;
     // flush前のread_reqに対するresを受け取らないようにgenerationで管理する.
     req_gen_t generation;
 
-    req_policy_e  req_policy;
-    cb_req_type_e cb_req_type;
+    cache_op_e  cache_op;
+    cb_op_e cb_op;
 
     // piptならpaddr_valid==1でpaddrを渡す.viptならpaddr_valid==0でvaddrを渡す.
     logic paddr_valid;
@@ -165,8 +165,8 @@ package CACHE_PROPS;
     // access faultを起こすようなリクエストだった場合
     logic is_access_fault;
 
-    req_policy_e  req_policy;
-    cb_req_type_e cb_req_type;
+    cache_op_e  cache_op;
+    cb_op_e cb_op;
 
     logic [VADDR_WIDTH-1:0] vaddr_db_aligned;
     logic [PADDR_WIDTH-1:0] paddr_db_aligned;
@@ -193,8 +193,8 @@ package CACHE_PROPS;
     // flush前のread_reqに対するresを受け取らないようにgenerationで管理する.
     req_gen_t generation;
 
-    req_policy_e  req_policy;
-    cb_req_type_e cb_req_type;
+    cache_op_e  cache_op;
+    cb_op_e cb_op;
 
     // piptならpaddr_valid==1でpaddrを渡す.viptならpaddr_valid==0でvaddrを渡す.
     logic paddr_valid;
@@ -220,8 +220,8 @@ package CACHE_PROPS;
     // access faultを起こすようなリクエストだった場合
     logic is_access_fault;
 
-    req_policy_e  req_policy;
-    cb_req_type_e cb_req_type;
+    cache_op_e  cache_op;
+    cb_op_e cb_op;
 
     logic [VADDR_WIDTH-1:0] vaddr_db_aligned;
     logic [PADDR_WIDTH-1:0] paddr_db_aligned;
@@ -246,8 +246,8 @@ package CACHE_PROPS;
     // flush前のread_reqに対するresを受け取らないようにgenerationで管理する.
     req_gen_t generation;
 
-    req_policy_e  req_policy;
-    cb_req_type_e cb_req_type;
+    cache_op_e  cache_op;
+    cb_op_e cb_op;
 
     logic [VADDR_WIDTH-1:0] vaddr_db_aligned;
     // piptならpaddr_valid==1でpaddrを渡す(この時vaddrは使用しない).viptならpaddr_valid==0
@@ -272,8 +272,8 @@ package CACHE_PROPS;
     // access faultを起こすようなリクエストだった場合
     logic is_access_fault;
 
-    req_policy_e  req_policy;
-    cb_req_type_e cb_req_type;
+    cache_op_e  cache_op;
+    cb_op_e cb_op;
 
     logic [VADDR_WIDTH-1:0] vaddr_db_aligned;
     logic [PADDR_WIDTH-1:0] paddr_db_aligned;

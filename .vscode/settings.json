@@ -1,6 +1,7 @@
 {
   "editor.formatOnSave": true,
   "verilog.linting.linter": "verilator",
+  "verilog.preprocessor.defines": ["ASIC_COMPILE"],
   "verilog.linting.verilator.arguments": "-Wno-DECLFILENAME --unroll-count 300 -DASIC_COMPILE",
   "verilog.linting.verilator.includePath": [
     "src",

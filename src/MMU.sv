@@ -240,7 +240,7 @@ module MMU
   // PW <= DCACHE
   always_comb begin
     // 初期化
-    res_from_dcache = '{default: 0, req_policy: REQ_POLICY_NONE, cb_req_type: CB_REQ_TYPE_NONE};
+    res_from_dcache = '{default: 0, cache_op: REQ_POLICY_NONE, cb_op: CB_REQ_TYPE_NONE};
     // DCACHEからの返答(res_from_dcache_tmp)をres_from_dcacheに分配する.
     // すでにpwへのレスポンスだけにフィルタリングして返される.
     // 同時にひとつしかpwへリクエスト送らないのでOK.

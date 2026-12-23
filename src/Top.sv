@@ -7,7 +7,12 @@
 `include "CACHE_PROPS.svh"
 `include "MemoryLayout.svh"
 
-module Top (
+module Top
+  import HART_DEFS::*;
+  import COMMON_PARAMS::*;
+  import CSR_PROPS::*;
+  import CACHE_PROPS::*;
+(
     input HART_DEFS::cache_test_t cache_test,
     output logic [1:0][31:0] test_rdata,
     // 主記憶アクセス。各キャッシュが要求を送り、主記憶側から応答を受け取る。
@@ -25,16 +30,11 @@ module Top (
     input HART_DEFS::device_res_t res_from_fb,  // 読み出し応答
     input logic fb_full,  // 1 でフレームバッファのロード発行とストアのコミットを抑止
 
-    output logic active_list_busy,  // Active List に使用中のエントリが 1 件以上あれば 1
-    output logic [639:0] dbg_status,  // [2026-12-20] デバッグ用 (Renamer の dbg_status)
+    output HART_DEFS::debug_t debug_out,
     input logic clock_in,  // CPU クロック
     input logic reset_in  // CPU リセット（High で有効）
 
 );
-  import HART_DEFS::*;
-  import COMMON_PARAMS::*;
-  import CSR_PROPS::*;
-  import CACHE_PROPS::*;
 
   // --------------------------------------------------------------------------
   // デバッグログ
@@ -124,6 +124,7 @@ module Top (
   // result_op2 => Int Issue Queue
   feedback_rd_t result_feedback_rd[NUM_OF_RESULT_FEEDBACKS];
   // LSU => Int Issue Queue (ldの早期wakeup)
+  feedback_rd_t mul_early_wakeup[NUM_OF_DIV_ISSUE];
   feedback_rd_t ld_early_wakeup[NUM_OF_LD_EXE];
 
 
@@ -215,7 +216,8 @@ module Top (
     plic_req = '0;
     mmio_req_out = '0;
     if (device_req.valid) begin
-      if (!cache_test.active && MemoryLayout::get_device_name(device_req.paddr) == DN_PLIC) plic_req = device_req;
+      if (!cache_test.active && MemoryLayout::get_device_name(device_req.paddr) == DN_PLIC)
+        plic_req = device_req;
       else mmio_req_out = device_req;
     end
     device_res = plic_res.valid ? plic_res : mmio_res_in;
@@ -838,15 +840,21 @@ module Top (
   );
 
   // 同じPCを繰り返すループと、コミットが停止した状態を区別する。
+  renamer_debug_t renamer_debug;
+  assign debug_out.active_list_busy = renamer_debug.active_list_busy;
+  assign debug_out.status[223:0] = renamer_debug.status;
+
   logic dbg_fence_block;
   logic [15:0] dbg_commit_cycles;
   always_ff @(posedge cpu_clock) begin
     if (cpu_reset) dbg_commit_cycles <= '0;
-    else if (dbg_status[216])  /* AL の先頭でコミット判定が成立 */ dbg_commit_cycles <= dbg_commit_cycles + 1'b1;
+    else if (renamer_debug.status[216])  /* AL の先頭でコミット判定が成立 */
+      dbg_commit_cycles <= dbg_commit_cycles + 1'b1;
   end
   logic [12:0] dbg_mmu;
-  assign dbg_status[287:256] = {dbg_mmu, res_to_lsu_from_dcache[0].valid,
-      dbg_fence_block, stall_append_to_al, dbg_commit_cycles};
+  assign debug_out.status[287:256] = {
+    dbg_mmu, res_to_lsu_from_dcache[0].valid, dbg_fence_block, stall_append_to_al, dbg_commit_cycles
+  };
 
   // AL が空のままの停止を追う。最後の全体 flush 以降の ICache ポート0を観測。
   // flush の次サイクルから valid を数える。旧世代の遅延応答も含み得る。
@@ -855,33 +863,48 @@ module Top (
   logic dbg_seen_req;
   always_ff @(posedge cpu_clock) begin
     if (cpu_reset || flush_from_renamer.valid) begin
-      dbg_redirect <= cpu_reset ? '0 : 32'(flush_from_renamer.addr);
-      dbg_seen_req <= 0;
+      dbg_redirect  <= cpu_reset ? '0 : 32'(flush_from_renamer.addr);
+      dbg_seen_req  <= 0;
       dbg_first_req <= '0;
-      dbg_last_req <= '0;
-      dbg_last_res <= '0;
+      dbg_last_req  <= '0;
+      dbg_last_res  <= '0;
       dbg_req_count <= '0;
       dbg_res_count <= '0;
     end else begin
       if (req_to_icache[0].valid) begin
         if (!dbg_seen_req) dbg_first_req <= 32'(req_to_icache[0].vaddr_db_aligned);
-        dbg_seen_req <= 1;
-        dbg_last_req <= 32'(req_to_icache[0].vaddr_db_aligned);
+        dbg_seen_req  <= 1;
+        dbg_last_req  <= 32'(req_to_icache[0].vaddr_db_aligned);
         dbg_req_count <= dbg_req_count + 1'b1;
       end
       if (res_from_icache[0].valid) begin
-        dbg_last_res <= 32'(res_from_icache[0].paddr_db_aligned);
+        dbg_last_res  <= 32'(res_from_icache[0].paddr_db_aligned);
         dbg_res_count <= dbg_res_count + 1'b1;
       end
     end
   end
-  assign dbg_status[543:288] = {
-      8'hF1, 13'd0, mm_icache_port.ready, itlb_port.stall_req_to_itlb,
-      stall_from_st6_to_st5, stall_from_st5_to_st4, stall_from_st4_to_st3,
-      stall_from_st3_to_st2, stall_out_from_pcbypass, stall_out_from_icache,
-      dbg_seen_req, priv_rval,
-      dbg_res_count, dbg_req_count, dbg_last_res, dbg_last_req, dbg_first_req, dbg_redirect,
-      csr_renamer_port.mepc_rdata.as_uint[31:0], csr_renamer_port.mtvec_rdata.as_uint[31:0]};
+  assign debug_out.status[543:288] = {
+    8'hF1,
+    13'd0,
+    mm_icache_port.ready,
+    itlb_port.stall_req_to_itlb,
+    stall_from_st6_to_st5,
+    stall_from_st5_to_st4,
+    stall_from_st4_to_st3,
+    stall_from_st3_to_st2,
+    stall_out_from_pcbypass,
+    stall_out_from_icache,
+    dbg_seen_req,
+    priv_rval,
+    dbg_res_count,
+    dbg_req_count,
+    dbg_last_res,
+    dbg_last_req,
+    dbg_first_req,
+    dbg_redirect,
+    csr_renamer_port.mepc_rdata.as_uint[31:0],
+    csr_renamer_port.mtvec_rdata.as_uint[31:0]
+  };
 
   logic stall_append_to_al_prev;
   logic stall_from_st5_to_st4_prev;
@@ -948,8 +971,7 @@ module Top (
       // [2026-12-15] fbへのstもコミット時に出るので,ExtLinkが一杯ならコミットを止める.
       .mmio_full(mmio_full_in || fb_full),
 
-      .active_list_busy,
-      .dbg_status(dbg_status[223:0]),
+      .debug_out(renamer_debug),
 
       .generation(generation),
       .invalidate_l1cache(fence_i_exe),
@@ -964,6 +986,7 @@ module Top (
       .reset(cpu_reset),
       .op_in(renamed_op),
       .feedback(result_feedback_rd),
+      .mul_early_wakeup,
       .ld_early_wakeup(ld_early_wakeup),
       .ld_speculative_feedback_valid(ld_speculative_feedback_valid),
       .ld_speculative_feedback_al_idx(ld_speculative_feedback_al_idx),
@@ -1025,6 +1048,7 @@ module Top (
       .op_out_ari(result_op_ari),
       .op_in_div(op_rs_ready_div),
       .op_out_div(result_op_div),
+      .mul_early_wakeup,
       .flush_in(flush_to_st8),
       .br_update(br_update),
       .stall_out_div(stall_from_st8_to_st7_div)
@@ -1083,7 +1107,7 @@ module Top (
       .generation(generation),
 
       .dbg_fence_block,
-      .dbg_lsu(dbg_status[255:224]),
+      .dbg_lsu(debug_out.status[255:224]),
       .stall_append_to_al(stall_append_to_al)
 
   );
@@ -1174,7 +1198,7 @@ module Top (
   // --------------------------------------------------------------------------
   MMU mmu (
       .dbg_mmu(dbg_mmu),
-      .dbg_commit(dbg_status[216]),
+      .dbg_commit(renamer_debug.status[216]),
       .clock(cpu_clock),
       .reset(cpu_reset),
       .itlb_port(itlb_port),
@@ -1195,7 +1219,8 @@ module Top (
       .icache_req_t(icache_req_t),
       .icache_res_t(icache_res_t)
   ) cachesubsystem (
-      .cache_test, .test_rdata,
+      .cache_test,
+      .test_rdata,
       .clock(cpu_clock),
       .reset(cpu_reset),
 
@@ -1210,7 +1235,7 @@ module Top (
       .mm_dcache_port(mm_dcache_port),
 
       .stall_req_to_icache(stall_out_from_icache),
-      .dbg_icache(dbg_status[639:544]),
+      .dbg_icache(debug_out.status[639:544]),
       .stall_req_to_dcache(stall_out_from_dcache),
 
       .invalidate_icache(invalidate_icache),
@@ -1348,11 +1373,14 @@ module Top (
   longint unsigned pm_cm0_al_empty;  // AL が空 (フロントエンドが命令を届けられていない)
   longint unsigned pm_cm0_head[6];  // 0命令コミットのとき,先頭の種類 (opcode_type_e の順) で未完了
   longint unsigned pm_cm0_head_done[6];  // 先頭は完了しているがコミットできない (種類別)
-  longint unsigned pm_raw_flush, pm_mispred_flush;  // コミット時の全体 flush (メモリ順序違反 / 未回復の予測ミス)
+  longint unsigned
+      pm_raw_flush,
+      pm_mispred_flush;  // コミット時の全体 flush (メモリ順序違反 / 未回復の予測ミス)
   longint unsigned pm_lsq_ld, pm_lsq_st, pm_lsq_fence;  // LSQ満杯の内訳
   longint unsigned pm_al_occ_sum;
   // 分岐と全体 flush.
-  longint unsigned pm_br_commit, pm_br_taken, pm_br_mispred, pm_redir_dec, pm_redir_ifq, pm_flush_full;
+  longint unsigned
+      pm_br_commit, pm_br_taken, pm_br_mispred, pm_redir_dec, pm_redir_ifq, pm_flush_full;
   // メモリ (メインメモリへの要求の拍数. I$ は 16B, D$ は 8B 単位).
   longint unsigned pm_ic_rd, pm_dc_rd, pm_dc_wr, pm_ic_stall, pm_dc_noroom;
 
@@ -1369,34 +1397,68 @@ module Top (
 
   always_ff @(posedge cpu_clock) begin
     if (cpu_reset) begin
-      pm_cycles <= 0; pm_retired <= 0;
-      pm_fe_hist <= '{default: 0}; pm_rn_hist <= '{default: 0};
-      pm_iss_hist <= '{default: 0}; pm_cm_hist <= '{default: 0}; pm_cm0_head <= '{default: 0};
-      pm_fe_backpressure <= 0; pm_fe_empty_icache <= 0; pm_fe_empty_redirect <= 0; pm_fe_empty_other <= 0;
-      pm_rn_stall <= 0; pm_rn_stall_al <= 0; pm_rn_stall_brtag <= 0; pm_rn_stall_iiq <= 0; pm_rn_stall_lsq <= 0;
-      pm_iss_ari <= 0; pm_iss_ld <= 0; pm_iss_st <= 0; pm_iss_div <= 0; pm_iss_csr <= 0;
-      pm_cm0_al_empty <= 0; pm_cm0_head_done <= '{default: 0}; pm_al_occ_sum <= 0;
-      pm_raw_flush <= 0; pm_mispred_flush <= 0; pm_lsq_ld <= 0; pm_lsq_st <= 0; pm_lsq_fence <= 0;
-      pm_br_commit <= 0; pm_br_taken <= 0; pm_br_mispred <= 0; pm_redir_dec <= 0; pm_redir_ifq <= 0;
+      pm_cycles <= 0;
+      pm_retired <= 0;
+      pm_fe_hist <= '{default: 0};
+      pm_rn_hist <= '{default: 0};
+      pm_iss_hist <= '{default: 0};
+      pm_cm_hist <= '{default: 0};
+      pm_cm0_head <= '{default: 0};
+      pm_fe_backpressure <= 0;
+      pm_fe_empty_icache <= 0;
+      pm_fe_empty_redirect <= 0;
+      pm_fe_empty_other <= 0;
+      pm_rn_stall <= 0;
+      pm_rn_stall_al <= 0;
+      pm_rn_stall_brtag <= 0;
+      pm_rn_stall_iiq <= 0;
+      pm_rn_stall_lsq <= 0;
+      pm_iss_ari <= 0;
+      pm_iss_ld <= 0;
+      pm_iss_st <= 0;
+      pm_iss_div <= 0;
+      pm_iss_csr <= 0;
+      pm_cm0_al_empty <= 0;
+      pm_cm0_head_done <= '{default: 0};
+      pm_al_occ_sum <= 0;
+      pm_raw_flush <= 0;
+      pm_mispred_flush <= 0;
+      pm_lsq_ld <= 0;
+      pm_lsq_st <= 0;
+      pm_lsq_fence <= 0;
+      pm_br_commit <= 0;
+      pm_br_taken <= 0;
+      pm_br_mispred <= 0;
+      pm_redir_dec <= 0;
+      pm_redir_ifq <= 0;
       pm_flush_full <= 0;
-      pm_ic_rd <= 0; pm_dc_rd <= 0; pm_dc_wr <= 0; pm_ic_stall <= 0; pm_dc_noroom <= 0;
+      pm_ic_rd <= 0;
+      pm_dc_rd <= 0;
+      pm_dc_wr <= 0;
+      pm_ic_stall <= 0;
+      pm_dc_noroom <= 0;
       pm_since_redirect <= PM_REDIRECT_WIN;
-      pm_ld_lat <= '{default: 0}; pm_ld_lat_sum <= 0; pm_ld_done <= 0; pm_ld_replay <= 0;
+      pm_ld_lat <= '{default: 0};
+      pm_ld_lat_sum <= 0;
+      pm_ld_done <= 0;
+      pm_ld_replay <= 0;
     end else begin : pm_count
       automatic int unsigned n_fe = 0, n_rn = 0, n_iss = 0, n_cm = 0, n_brc = 0, n_brt = 0;
       automatic int unsigned free_tags = 0;
-      automatic logic redirect = flush_from_ifq.valid || flush_from_decoder.valid ||
+      automatic
+      logic
+      redirect = flush_from_ifq.valid || flush_from_decoder.valid ||
           br_redirect.valid || flush_from_renamer.valid;
       for (int unsigned i = 0; i < NUM_OF_LD_ISSUE; i++)
-        if (issued_op_ld[i].valid) pm_ld_issue_cycle[issued_op_ld[i].al_idx] <= pm_cycles;
+      if (issued_op_ld[i].valid) pm_ld_issue_cycle[issued_op_ld[i].al_idx] <= pm_cycles;
       for (int unsigned i = 0; i < NUM_OF_LD_EXE; i++)
-        if (result_op_ld[i].valid) begin
-          automatic longint unsigned lat = pm_cycles - pm_ld_issue_cycle[result_op_ld[i].al_idx];
-          automatic int unsigned bin = lat >= PM_LAT_BINS - 1 ? PM_LAT_BINS - 1 : int'(lat);
-          pm_ld_lat[bin] <= pm_ld_lat[bin] + 1;
-          pm_ld_lat_sum <= pm_ld_lat_sum + lat;
-          pm_ld_done <= pm_ld_done + 1;
-        end
+      if (result_op_ld[i].valid) begin
+        automatic longint unsigned lat = pm_cycles - pm_ld_issue_cycle[result_op_ld[i].al_idx];
+        automatic int unsigned bin = lat >= PM_LAT_BINS - 1 ? PM_LAT_BINS - 1 : int'(lat);
+        pm_ld_lat[bin] <= pm_ld_lat[bin] + 1;
+        pm_ld_lat_sum <= pm_ld_lat_sum + lat;
+        pm_ld_done <= pm_ld_done + 1;
+      end
       pm_ld_replay <= pm_ld_replay + longint'(ld_speculative_feedback_valid);
       for (int unsigned i = 0; i < PM_NF; i++) begin
         n_fe += 32'(raw_op[i].valid);
@@ -1436,7 +1498,8 @@ module Top (
       pm_rn_hist[n_rn] <= pm_rn_hist[n_rn] + 1;
       if (stall_from_st5_to_st4 || stall_append_to_al) begin
         pm_rn_stall <= pm_rn_stall + 1;
-        if (ACTIVELIST_SIZE - 32'(renamer.noei_al) < 2 * NUM_OF_FETCH) pm_rn_stall_al <= pm_rn_stall_al + 1;
+        if (ACTIVELIST_SIZE - 32'(renamer.noei_al) < 2 * NUM_OF_FETCH)
+          pm_rn_stall_al <= pm_rn_stall_al + 1;
         if (free_tags < 2 * NUM_OF_FETCH) pm_rn_stall_brtag <= pm_rn_stall_brtag + 1;
         if (stall_from_st6_to_st5) pm_rn_stall_iiq <= pm_rn_stall_iiq + 1;
         if (stall_append_to_al) begin
@@ -1474,7 +1537,11 @@ module Top (
       if (n_cm == 0) begin
         if (renamer.noei_al == 0) pm_cm0_al_empty <= pm_cm0_al_empty + 1;
         else begin
-          automatic int unsigned t = int'(COMMON_FUNCS::get_opcode_type(renamer.al_meta_heads[0].opcode));
+          automatic
+          int unsigned
+          t = int'(COMMON_FUNCS::get_opcode_type(
+              renamer.al_meta_heads[0].opcode
+          ));
           if (renamer.dbg_head_done) pm_cm0_head_done[t] <= pm_cm0_head_done[t] + 1;
           else pm_cm0_head[t] <= pm_cm0_head[t] + 1;
         end
@@ -1504,46 +1571,62 @@ module Top (
     automatic longint unsigned c = pm_cycles;
     $display("==================== PERF_MON ====================");
     $display("cycles=%0d retired=%0d IPC=%.3f  AL平均占有=%.1f/%0d", c, pm_retired,
-             c == 0 ? 0.0 : $itor(pm_retired) / $itor(c),
-             c == 0 ? 0.0 : $itor(pm_al_occ_sum) / $itor(c), ACTIVELIST_SIZE);
+             c == 0 ? 0.0 : $itor(pm_retired) / $itor(c), c == 0 ? 0.0 : $itor(pm_al_occ_sum)
+             / $itor(c), ACTIVELIST_SIZE);
     $display("-- frontend (デコーダへの供給. 分母は全サイクル)");
     $display("  backpressure(後段が詰まり)  %s", pm_pct(pm_fe_backpressure, c));
-    for (int unsigned i = 0; i <= PM_NF; i++) $display("  supply=%0d                    %s", i, pm_pct(pm_fe_hist[i], c));
-    $display("    supply=0 の内訳: I$待ち %s / redirect直後 %s / その他 %s",
-             pm_pct(pm_fe_empty_icache, c), pm_pct(pm_fe_empty_redirect, c), pm_pct(pm_fe_empty_other, c));
+    for (int unsigned i = 0; i <= PM_NF; i++)
+    $display("  supply=%0d                    %s", i, pm_pct(pm_fe_hist[i], c));
+    $display("    supply=0 の内訳: I$待ち %s / redirect直後 %s / その他 %s", pm_pct(
+             pm_fe_empty_icache, c), pm_pct(pm_fe_empty_redirect, c), pm_pct(pm_fe_empty_other, c));
     $display("-- rename");
-    for (int unsigned i = 0; i <= PM_NF; i++) $display("  renamed=%0d                   %s", i, pm_pct(pm_rn_hist[i], c));
+    for (int unsigned i = 0; i <= PM_NF; i++)
+    $display("  renamed=%0d                   %s", i, pm_pct(pm_rn_hist[i], c));
     $display("  stall                        %s", pm_pct(pm_rn_stall, c));
-    $display("    AL満杯 %s / 分岐タグ %s / IIQ満杯 %s / LSQ満杯 %s",
-             pm_pct(pm_rn_stall_al, c), pm_pct(pm_rn_stall_brtag, c), pm_pct(pm_rn_stall_iiq, c), pm_pct(pm_rn_stall_lsq, c));
-    $display("    LSQ満杯の内訳: LDQ %s / STQ %s / FENCEQ %s", pm_pct(pm_lsq_ld, c), pm_pct(pm_lsq_st, c), pm_pct(pm_lsq_fence, c));
+    $display("    AL満杯 %s / 分岐タグ %s / IIQ満杯 %s / LSQ満杯 %s", pm_pct(
+             pm_rn_stall_al, c), pm_pct(pm_rn_stall_brtag, c), pm_pct(pm_rn_stall_iiq, c), pm_pct(
+             pm_rn_stall_lsq, c));
+    $display("    LSQ満杯の内訳: LDQ %s / STQ %s / FENCEQ %s", pm_pct(pm_lsq_ld, c), pm_pct(
+             pm_lsq_st, c), pm_pct(pm_lsq_fence, c));
     $display("-- issue (ari/ld/st の合計の分布)");
-    for (int unsigned i = 0; i < $size(pm_iss_hist); i++) $display("  issued=%0d                    %s", i, pm_pct(pm_iss_hist[i], c));
+    for (int unsigned i = 0; i < $size(pm_iss_hist); i++)
+    $display("  issued=%0d                    %s", i, pm_pct(pm_iss_hist[i], c));
     $display("  ari=%0d (%.2f/cyc, %0d本) ld=%0d (%.2f/cyc) st=%0d (%.2f/cyc) div=%0d csr=%0d",
-             pm_iss_ari, $itor(pm_iss_ari) / $itor(c), NUM_OF_ARI_ISSUE, pm_iss_ld, $itor(pm_iss_ld) / $itor(c),
-             pm_iss_st, $itor(pm_iss_st) / $itor(c), pm_iss_div, pm_iss_csr);
-    $display("-- load latency (発行→結果, 完了 %0d 件, 平均 %.2f cycle, 投機発行のやり直し %0d 件)", pm_ld_done,
-             pm_ld_done == 0 ? 0.0 : $itor(pm_ld_lat_sum) / $itor(pm_ld_done), pm_ld_replay);
+             pm_iss_ari, $itor(pm_iss_ari) / $itor(c), NUM_OF_ARI_ISSUE, pm_iss_ld, $itor(pm_iss_ld)
+             / $itor(c), pm_iss_st, $itor(pm_iss_st) / $itor(c), pm_iss_div, pm_iss_csr);
+    $display(
+        "-- load latency (発行→結果, 完了 %0d 件, 平均 %.2f cycle, 投機発行のやり直し %0d 件)",
+        pm_ld_done, pm_ld_done == 0 ? 0.0 : $itor(pm_ld_lat_sum) / $itor(pm_ld_done), pm_ld_replay);
     for (int unsigned i = 0; i < PM_LAT_BINS; i++)
-      if (pm_ld_lat[i] != 0) $display("  lat=%0d%s %s", i, i == PM_LAT_BINS - 1 ? "+" : "", pm_pct(pm_ld_lat[i], pm_ld_done));
+    if (pm_ld_lat[i] != 0)
+      $display(
+          "  lat=%0d%s %s", i, i == PM_LAT_BINS - 1 ? "+" : "", pm_pct(pm_ld_lat[i], pm_ld_done)
+      );
     $display("-- commit");
-    for (int unsigned i = 0; i <= NUM_OF_GRADUATE; i++) $display("  committed=%0d                 %s", i, pm_pct(pm_cm_hist[i], c));
+    for (int unsigned i = 0; i <= NUM_OF_GRADUATE; i++)
+    $display("  committed=%0d                 %s", i, pm_pct(pm_cm_hist[i], c));
     $display("    committed=0 の内訳: AL空 %s", pm_pct(pm_cm0_al_empty, c));
-    $display("      先頭完了済: ALU %s / DIV,MUL %s / LD %s / ST,AMO %s / CSR %s",
-             pm_pct(pm_cm0_head_done[ARITH_OPCODE], c), pm_pct(pm_cm0_head_done[DIV_OPCODE], c), pm_pct(pm_cm0_head_done[LD_OPCODE], c),
-             pm_pct(pm_cm0_head_done[STAMO_OPCODE], c), pm_pct(pm_cm0_head_done[CSR_OPCODE], c));
-    $display("      先頭未完了: ALU %s / DIV,MUL %s / LD %s / ST,AMO %s / CSR %s",
-             pm_pct(pm_cm0_head[ARITH_OPCODE], c), pm_pct(pm_cm0_head[DIV_OPCODE], c), pm_pct(pm_cm0_head[LD_OPCODE], c),
-             pm_pct(pm_cm0_head[STAMO_OPCODE], c), pm_pct(pm_cm0_head[CSR_OPCODE], c));
+    $display("      先頭完了済: ALU %s / DIV,MUL %s / LD %s / ST,AMO %s / CSR %s", pm_pct(
+             pm_cm0_head_done[ARITH_OPCODE], c), pm_pct(pm_cm0_head_done[DIV_OPCODE], c), pm_pct(
+             pm_cm0_head_done[LD_OPCODE], c), pm_pct(pm_cm0_head_done[STAMO_OPCODE], c), pm_pct(
+             pm_cm0_head_done[CSR_OPCODE], c));
+    $display("      先頭未完了: ALU %s / DIV,MUL %s / LD %s / ST,AMO %s / CSR %s", pm_pct(
+             pm_cm0_head[ARITH_OPCODE], c), pm_pct(pm_cm0_head[DIV_OPCODE], c), pm_pct(
+             pm_cm0_head[LD_OPCODE], c), pm_pct(pm_cm0_head[STAMO_OPCODE], c), pm_pct(
+             pm_cm0_head[CSR_OPCODE], c));
     $display("-- branch");
-    $display("  条件分岐コミット=%0d (taken=%0d)  実行段ミス予測=%0d (%.2f%% / %.2f MPKI)", pm_br_commit, pm_br_taken,
-             pm_br_mispred, pm_br_commit == 0 ? 0.0 : 100.0 * $itor(pm_br_mispred) / $itor(pm_br_commit),
-             pm_retired == 0 ? 0.0 : 1000.0 * $itor(pm_br_mispred) / $itor(pm_retired));
-    $display("  decoder修正=%0d ifq修正=%0d 全体flush=%0d (メモリ順序違反=%0d, 未回復の予測ミス=%0d)",
-             pm_redir_dec, pm_redir_ifq, pm_flush_full, pm_raw_flush, pm_mispred_flush);
+    $display(
+        "  条件分岐コミット=%0d (taken=%0d)  実行段ミス予測=%0d (%.2f%% / %.2f MPKI)",
+        pm_br_commit, pm_br_taken, pm_br_mispred, pm_br_commit == 0 ? 0.0 : 100.0 * $itor
+        (pm_br_mispred) / $itor(pm_br_commit), pm_retired == 0 ? 0.0 : 1000.0 * $itor
+        (pm_br_mispred) / $itor(pm_retired));
+    $display(
+        "  decoder修正=%0d ifq修正=%0d 全体flush=%0d (メモリ順序違反=%0d, 未回復の予測ミス=%0d)",
+        pm_redir_dec, pm_redir_ifq, pm_flush_full, pm_raw_flush, pm_mispred_flush);
     $display("-- memory (メインメモリへの要求拍数)");
-    $display("  I$ read=%0d (~%0d lines)  D$ read=%0d (~%0d lines)  D$ write=%0d", pm_ic_rd, pm_ic_rd * 16 / longint'(ICACHE_CL_SIZE),
-             pm_dc_rd, pm_dc_rd * 8 / longint'(DCACHE_CL_SIZE), pm_dc_wr);
+    $display("  I$ read=%0d (~%0d lines)  D$ read=%0d (~%0d lines)  D$ write=%0d", pm_ic_rd,
+             pm_ic_rd * 16 / longint'(ICACHE_CL_SIZE), pm_dc_rd,
+             pm_dc_rd * 8 / longint'(DCACHE_CL_SIZE), pm_dc_wr);
     $display("  I$ stall %s / D$ noroom %s", pm_pct(pm_ic_stall, c), pm_pct(pm_dc_noroom, c));
     $display("==================================================");
   end

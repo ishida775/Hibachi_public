@@ -10,6 +10,17 @@ package HART_DEFS;
   import COMMON_PARAMS::*;
   import CSR_PROPS::*;
 
+  // FPGAのLEDとPS向けのデバッグ出力。statusのビット配置は外部仕様に合わせる。
+  typedef struct packed {
+    logic active_list_busy;
+    logic [223:0] status;
+  } renamer_debug_t;
+
+  typedef struct packed {
+    logic active_list_busy;
+    logic [639:0] status;
+  } debug_t;
+
   // ASIC external loader. Address is a byte offset within one 16 KiB bank.
   typedef struct packed {
     logic active, host, en, we, dmem;

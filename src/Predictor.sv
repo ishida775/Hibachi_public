@@ -147,12 +147,20 @@ module Predictor
       .RAM_DEPTH(BASE_ENTRIES)
   ) base_ram (
       .clock(clock),
-      .r_en(initialized),
+      .r_en(initialized && query_any),
       .r_ram_idx(base_ridx),
       .r_data(base_rdata),
       .w_en(base_we),
       .w_ram_idx(base_widx),
+      .w_mask('1),
       .w_data(base_wdata)
+  );
+  ram_1r1w_bram #(
+      .RAM_WIDTH(NUM_OF_FETCH * 2), .RAM_DEPTH(BASE_ENTRIES)
+  ) base_train_ram (
+      .clock(clock), .r_en(train_issue), .r_ram_idx(base_train_ridx),
+      .r_data(base_train_rdata), .w_en(base_we), .w_ram_idx(base_widx),
+      .w_mask('1), .w_data(base_wdata)
   );
   for (genvar t = 0; t < TABLES; t++) begin : g_table
     ram_1r1w_bram #(
@@ -160,12 +168,20 @@ module Predictor
         .RAM_DEPTH(TAGGED_ENTRIES)
     ) tagged_ram (
         .clock(clock),
-        .r_en(initialized),
+        .r_en(initialized && query_any),
         .r_ram_idx(tagged_ridx[t]),
         .r_data(tagged_rdata[t]),
         .w_en(tagged_we[t]),
         .w_ram_idx(tagged_widx[t]),
+        .w_mask('1),
         .w_data(tagged_wdata[t])
+    );
+    ram_1r1w_bram #(
+        .RAM_WIDTH(NUM_OF_FETCH * $bits(entry_t)), .RAM_DEPTH(TAGGED_ENTRIES)
+    ) tagged_train_ram (
+        .clock(clock), .r_en(train_issue), .r_ram_idx(tagged_train_ridx[t]),
+        .r_data(tagged_train_rdata[t]), .w_en(tagged_we[t]),
+        .w_ram_idx(tagged_widx[t]), .w_mask('1), .w_data(tagged_wdata[t])
     );
   end
 
@@ -263,21 +279,21 @@ module Predictor
     end else if (initialized && !reset && training_q.valid) begin
       for (int t = 0; t < TABLES; t++) begin
         tagged_widx[t] = training_q.idx[t];
-        if (tagged_rdata[t][b].valid && tagged_rdata[t][b].tag == training_q.tag[t]) begin
+        if (tagged_train_rdata[t][b].valid && tagged_train_rdata[t][b].tag == training_q.tag[t]) begin
           provider   = t;
           alternate  = prediction;
-          prediction = tagged_rdata[t][b].ctr[2];
+          prediction = tagged_train_rdata[t][b].ctr[2];
         end
       end
       base_we   = 1;
       base_widx = training_q.base_idx;
-      if (training_q.taken) base_wdata[b] = (base_rdata[b] == 3) ? 2'd3 : base_rdata[b] + 2'd1;
-      else base_wdata[b] = (base_rdata[b] == 0) ? 2'd0 : base_rdata[b] - 2'd1;
+      if (training_q.taken) base_wdata[b] = (base_train_rdata[b] == 3) ? 2'd3 : base_train_rdata[b] + 2'd1;
+      else base_wdata[b] = (base_train_rdata[b] == 0) ? 2'd0 : base_train_rdata[b] - 2'd1;
 
       for (int t = 0; t < TABLES; t++) begin
         if (t == provider) begin
           tagged_we[t] = 1;
-          tagged_wdata[t][b].ctr = train_ctr(tagged_rdata[t][b].ctr, training_q.taken);
+          tagged_wdata[t][b].ctr = train_ctr(tagged_train_rdata[t][b].ctr, training_q.taken);
           if (prediction != alternate) tagged_wdata[t][b].useful = prediction == training_q.taken;
         end
         // Allocate one longer-history entry on a training misprediction.

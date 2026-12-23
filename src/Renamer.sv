@@ -78,12 +78,11 @@ module Renamer
     input logic stall_in,
 
     input logic mmio_full,
-    output logic active_list_busy,
     // [2026-12-20] デバッグ用 (FPGAでPSから見る). [31:0] 最後にコミットした命令のPC(下位32bit),
     //   [33:32] そのときの特権レベル, [39:34] 最後のトラップの原因, [40] それが割り込みか,
     //   [51:41] トラップの回数(下位11bit), [63:52] 0,
     //   [95:64] 最初のトラップを起こした命令のPC(下位32bit), [159:96] そのときのtval
-    output logic [223:0] dbg_status,  // [191:160] AL先頭PC, [223:192] AL状態
+    output HART_DEFS::renamer_debug_t debug_out,  // [191:160] AL先頭PC, [223:192] AL状態
 
     // cacheとやり取りするときに,alをidxとして使ってることが多いので,
     // flushした後に,flush前にcacheにだしたreqに対する返答を受け取っても廃棄できるようにするため.
@@ -261,11 +260,15 @@ module Renamer
   endgenerate
 
 
+  // -------------------------------------------------------------------------------
+  // al_result
+  // -------------------------------------------------------------------------------
+  // 先頭の方のalを次のサイクルの処理のためにffに読み出しておく処理.
+  //
+  // こっちは書き込みのポートがfeedbackの数だけ必要.
+  // readはsequentialにNUM_OF_GRADUATE個
 
-  // // こっちは書き込みのポートがfeedbackの数だけ必要.
-  // // readはsequentialにNUM_OF_GRADUATE個
-
-  // 読み出し(グラデュエート時に先頭の命令の結果を読む).
+  // 読み出し(コミット時に先頭の命令の結果を読む).
   // 読み出し有効.
   logic al_result_r_en[NUM_OF_GRADUATE];
   // 読み出すアクティブリストのインデックス.
@@ -605,9 +608,9 @@ module Renamer
   lrsc_lock_t lrsc_lock;
   lrsc_lock_t lrsc_lock_next;
 
-  // -----------------------------------------
+  // -----------------------------------------------------------------------------
   // FreeList
-  // -----------------------------------------
+  // -----------------------------------------------------------------------------
   // Renamerに渡す使用可能な物理レジスタ.
   logic [$clog2(NUM_OF_PHYREGS)-1:0] available_prd[NUM_OF_FETCH];
 
@@ -686,6 +689,7 @@ module Renamer
   // ----------------------------------------------------------------------------------------------------------------------
   // al_meta_heads,al_result_heads を作成
   // ----------------------------------------------------------------------------------------------------------------------
+  // alの先頭
   logic al_heads_valid[NUM_OF_GRADUATE];
   logic al_heads_valid_next[NUM_OF_GRADUATE];
   logic [AL_BANK_IDX_WIDTH-1:0] al_heads_al_bank_idx[NUM_OF_GRADUATE];
@@ -2288,8 +2292,9 @@ module Renamer
     for (int unsigned u = 0; u < $bits(br_active); u++) begin
       num_of_free_br_tag += 32'(!br_active[u]);
     end
+    // 今のサイクルと次のサイクルの両方でNUM_OF_FETCHだけRenamerに入ってくる想定なので
+    // 空き < NUM_OF_FETCH * 2 となる.
     stall_out = ACTIVELIST_SIZE - 32'(noei_al) < 2 * NUM_OF_FETCH || stall_in ||
-        // [2026-12-07] 空きタグが足りない場合.
         num_of_free_br_tag < 2 * NUM_OF_FETCH;
   end
 
@@ -2325,9 +2330,9 @@ module Renamer
       noei_al_next = noei_al + AL_IDX_WIDTH'(num_of_new_al) - AL_IDX_WIDTH'(num_of_used_al);
     end
   end
-  assign active_list_busy = num_of_used_al > 0;
+  assign debug_out.active_list_busy = num_of_used_al > 0;
 
-  // [2026-12-20] デバッグ用の状態 (dbg_status).
+  // [2026-12-20] デバッグ用の状態 (debug_out.status).
   logic [31:0] dbg_commit_pc;
   logic [1:0] dbg_priv;
   logic [5:0] dbg_trap_cause;
@@ -2375,7 +2380,7 @@ module Renamer
       noei_al != 0 && is_ld_opcode(al_meta_heads[0].opcode),
       noei_al != 0 && dbg_head_done, noei_al != 0, commit_type[0] != COMMIT_TYPE_NONE,
       8'(noei_al), 8'(al_wp), 8'(al_rp)};
-  assign dbg_status = {dbg_al, dbg_head_pc, dbg_first_trap_tval, dbg_first_trap_pc, 12'd0, dbg_trap_cnt, dbg_trap_intr, dbg_trap_cause, dbg_priv, dbg_commit_pc};
+  assign debug_out.status = {dbg_al, dbg_head_pc, dbg_first_trap_tval, dbg_first_trap_pc, 12'd0, dbg_trap_cnt, dbg_trap_intr, dbg_trap_cause, dbg_priv, dbg_commit_pc};
 
   // -------------------------------------------------------------------------------------------------------
   // active list, rat
